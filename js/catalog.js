@@ -2,7 +2,7 @@
 // wall: how much it wants its back on a wall (0-1). front: clear space it needs in front to be usable.
 // fixed: plumbed, wired or very heavy, so locked by default. surf: share of the top that is usable work surface.
 // store: share of the volume that is storage. heavy: effort to move (1 = easy).
-import { KINDS } from './furniture.js';
+import { KINDS, kindOf } from './furniture.js';
 const T = (label, w, d, h, o = {}) => ({ label, w, d, h, wall: 0, front: 0, heavy: 1, surf: 0, store: 0, ...o });
 export const CATALOG = {
   bed:        T('Bed', 54, 75, 24, { wall: 1, heavy: 3, words: ['bed', 'mattress'] }),
@@ -67,9 +67,9 @@ export const uid = () => 'i' + Date.now().toString(36) + (n++).toString(36);
 // type: one of the base types above, or a kind from furniture.js ('bed:queen-platform-bed'), which keeps its
 // base type in .type (what layouts reason about) and its exact kind in .kind (its name, size and needs).
 export function make(type, o = {}) {
-  const k = KINDS[type], base = k ? k.base : type, c = { ...CATALOG[base], ...(k || {}) };
+  const k = kindOf(type), base = k ? k.base : type, c = { ...CATALOG[base], ...(k || {}) };
   return { id: uid(), type: base, ...(k ? { kind: type } : {}), name: c.label, w: c.w, d: c.d, h: c.h, x: 0, y: 0, r: 0, locked: !!c.fixed, ...o };
 }
 const merged = new Map();
-export const cat = it => { const b = CATALOG[it.type] || CATALOG.other, k = it.kind && KINDS[it.kind]; if (!k) return b; let m = merged.get(it.kind); if (!m) merged.set(it.kind, m = { ...b, ...k, words: b.words }); return m; };
-export { KINDS };
+export const cat = it => { const b = CATALOG[it.type] || CATALOG.other, k = it.kind && kindOf(it.kind); if (!k) return b; let m = merged.get(it.kind); if (!m) merged.set(it.kind, m = { ...b, ...k, words: b.words }); return m; };
+export { KINDS, kindOf };

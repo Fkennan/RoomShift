@@ -1,8 +1,8 @@
 import { CATALOG, make, cat, uid } from './catalog.js';
-import { KINDS, findKinds } from './furniture.js';
+import { kindOf, searchKinds, browse, groups, axesOf, buildId, variant, kindCount, namedCount, ensure as growKinds } from './furniture.js';
 import { ROOM, ROOM_TYPES, guessRoom, findRooms } from './rooms.js';
 import { advice, stylesFor, STYLES, feetInches } from './decor.js';
-import { layouts, metrics, settle, keepIn, cost, rect } from './engine.js';
+import { layouts, moreLayouts, metrics, settle, keepIn, cost, rect } from './engine.js';
 import { parse, chips, tips } from './prompt.js';
 import { draw, slide, esc, feet } from './plan.js';
 import { poseFrom, heading, project } from './live.js';
@@ -88,6 +88,8 @@ function roomView() {
 const WHY = { easy: 'Moves as few big pieces as possible', full: 'Everything that can move, might', add: 'One new piece, sized to fit', less: 'Same room, one thing fewer' };
 const pct = v => Math.round(v * 100) + '%', sq = v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' sq ft', cu = v => Math.round(v) + ' cu ft';
 const ROWS = {
+  conv: ['Conversation spot score', m => pct(m.goal.conv), m => m.goal.conv], zones: ['Separate zones score', m => pct(m.goal.zones), m => m.goal.zones], sym: ['Symmetry score', m => pct(m.goal.sym), m => m.goal.sym], hug: ['Pieces along walls', m => pct(m.goal.hug), m => m.goal.hug], float: ['Floating pieces score', m => pct(m.goal.float), m => m.goal.float],
+  traffic: ['Clear paths from doors', m => pct(m.goal.traffic), m => m.goal.traffic], wheel: ['Wheelchair access score', m => pct(m.goal.wheel), m => m.goal.wheel], kids: ['Kid-safe score', m => pct(m.goal.kids), m => m.goal.kids], pets: ['Pet-friendly score', m => pct(m.goal.pets), m => m.goal.pets], multi: ['Multi-use score', m => pct(m.goal.multi), m => m.goal.multi],
   open: ['Largest clear area', m => sq(m.clear.sqft), m => m.clear.sqft], surface: ['Counter and tabletop', m => sq(m.surface), m => m.surface], storage: ['Storage volume', m => cu(m.storage), m => m.storage], flow: ['Floor reachable by a 3 ft path', m => pct(m.walk), m => m.walk],
   counter: ['Counter easy to reach', m => pct(m.goal.counter), m => m.goal.counter], access: ['Storage easy to open', m => pct(m.goal.storage), m => m.goal.storage],
   work: ['Desk spot score', m => pct(m.goal.work), m => m.goal.work], light: ['Window left clear', m => pct(m.goal.light), m => m.goal.light], social: ['Seating score', m => pct(m.goal.social), m => m.goal.social], sleep: ['Bed spot score', m => pct(m.goal.sleep), m => m.goal.sleep], tv: ['TV viewing score', m => pct(m.goal.tv), m => m.goal.tv],
@@ -95,7 +97,7 @@ const ROWS = {
 const FOR = { open: ['open'], counter: ['surface', 'counter'], storage: ['storage', 'access'], flow: ['flow'] };
 const rowsFor = p => { const g = Object.keys(p.goals).flatMap(k => FOR[k] || [k]); return [...new Set([...g, 'open', 'flow'])]; };
 function headline(o) {
-  const g = rowsFor(res.plan).filter(k => Object.keys(res.plan.goals).length || k === 'open');
+  const g = o.key && ROWS[o.key] ? [o.key] : rowsFor(res.plan).filter(k => Object.keys(res.plan.goals).length || k === 'open');
   for (const k of g.slice(0, 2)) { const [, f, v] = ROWS[k], a = v(res.before), b = v(o.metrics); if (b > a * 1.02 + .001) return f(o.metrics).includes('%') ? `+${Math.round((b - a) * 100)} pts` : `+${f.length && k === 'storage' ? cu(b - a) : sq(b - a)}`; }
   return '';
 }
@@ -105,14 +107,15 @@ function resultView(r) {
   const ch = chips(res.plan), understood = `<div class="chips" aria-label="What the app understood">${ch.map((c, i) => `<button class="chip x" data-drop="${i}" aria-label="${esc(c.text)}. Remove">${esc(c.text)}</button>`).join('')}</div>`, t = tips(r, res.plan), tipHtml = t.length ? `<h2>Without moving furniture</h2><ul class="tips">${t.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
   if (!res.options.length) return `${back}<h1>No better layout found</h1>${understood}<p>${res.plan.add.length ? 'That piece does not fit without blocking a door, a drawer or a walkway.' : res.blocked ? 'These pieces overlap or block each other however they are arranged. Check their sizes, or try taking one out.' : 'For this goal, your current layout is already about as good as these pieces allow.'} Unlocking a piece or adding “get rid of the…” to your request gives the planner more to work with.</p><p style="margin:16px 0 26px"><button class="btn" data-do="retry">Search again</button></p>${tipHtml}${askBox('Want something else?')}`;
   const o = res.options[res.i], moved = new Set(o.moves.map(m => m.id));
-  return `${back}<h1>${res.options.length === 1 ? 'One way to do it' : `${['', '', 'Two', 'Three'][res.options.length]} ways to do it`}</h1>${understood}
-    <div class="opts">${res.options.map((x, i) => `<button class="opt" data-opt="${i}" aria-pressed="${i === res.i}"><span><b style="color:var(--ink);font-size:1rem">${esc(x.title)}</b><br>${WHY[x.kind]}</span><em>${headline(x)}</em></button>`).join('')}</div>
+  return `${back}<h1>${res.options.length === 1 ? 'One way to do it' : `${['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'][res.options.length] || res.options.length} ways to do it`}</h1>${understood}
+    <div class="opts">${res.options.map((x, i) => `<button class="opt" data-opt="${i}" aria-pressed="${i === res.i}"><span><b style="color:var(--ink);font-size:1rem">${esc(x.title)}</b><br>${esc(x.why || WHY[x.kind])}</span><em>${headline(x)}</em></button>`).join('')}</div>
     <div id="stagep" class="slide">${draw(r, res.show === 'after' ? o.items : r.items, { px: planPx(), clear: res.show === 'after' ? o.metrics.clear : res.before.clear, marks: res.show === 'after' ? moved : null })}</div>
     <div class="seg"><button data-show="before" aria-pressed="${res.show === 'before'}">Now</button><button data-show="after" aria-pressed="${res.show === 'after'}">New layout</button></div>
     <div class="row" style="margin-bottom:18px"><button class="btn" data-do="retry">Search again</button><button class="btn main" data-do="use">Use this layout</button></div>
+    ${res.done ? '' : `<div class="row" style="margin-bottom:18px"><button class="btn wide" data-do="more" ${res.moreBusy ? 'disabled' : ''}>Show more layouts</button></div>`}${res.moreBusy ? `<p class="mute sm" role="status">${esc(res.moreBusy)}</p>` : ''}
     <table class="nums"><thead><tr><th><span class="vh">Measure</span></th><th>Now</th><th>New</th></tr></thead><tbody>${rowsFor(res.plan).map(k => { const [n, f, v] = ROWS[k], up = v(o.metrics) > v(res.before) * 1.02; return `<tr><td>${n}</td><td>${f(res.before)}</td><td class="${up ? 'up' : ''}">${f(o.metrics)}</td></tr>`; }).join('')}</tbody></table>
     <h2>What to move</h2><ul class="moves">${o.moves.map(m => `<li><label><input type="checkbox"><span>${m.verb} ${/^(Add)$/.test(m.verb) ? '' : 'the '}${esc(m.verb === 'Add' ? m.name : m.name.toLowerCase().replace(/\btv\b/, 'TV'))}${m.text ? `<small>${esc(m.text[0].toUpperCase() + m.text.slice(1))}</small>` : ''}</span></label></li>`).join('')}</ul>
-    ${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
+    ${o.rugs?.length ? `<h2>Rugs</h2><ul class="tips">${o.rugs.map(g => `<li>A ${esc(g.size)} rug under the ${esc(g.label)}.</li>`).join('')}</ul>` : ''}${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
 ${askBox('Want something else?')}`;
 }
 async function go(plan) {
@@ -184,10 +187,10 @@ function itemSheet(id) {
     <label class="sw"><input type="checkbox" name="locked" ${it.locked ? 'checked' : ''}><span>Stays put <span class="mute">(layouts will not move it)</span></span></label>
     <div class="row"><button class="btn" type="button" data-turn>Turn</button><button class="btn main" value="ok">Done</button></div><button class="btn danger wide" type="button" data-del>Delete ${esc(it.name.toLowerCase())}</button></form>`, () => { sel = null; save(); render(); });
   const f = $('form', sheet);
-  const pick = id => { const k = KINDS[id], c = k ? { ...CATALOG[k.base], ...k } : CATALOG[id]; if (f.name.value.startsWith(cat(it).label) || !f.name.value.trim()) f.name.value = c.label; f.type.value = id; f.w.value = c.w; f.d.value = c.d; f.h.value = c.h; f.locked.checked = !!c.fixed; f.q.value = ''; f.q.placeholder = c.label; list(); apply(); };
-  const list = () => { const q = f.q.value.trim(), m = q ? findKinds(q).slice(0, 40) : findKinds('', it.type).filter(([, k]) => k.plain).slice(0, 24); $('#kinds', sheet).innerHTML = m.map(([id, k]) => `<button type="button" class="chip" role="option" data-kind="${id}" aria-selected="${id === it.kind}">${esc(k.label)}</button>`).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa or desk.</p>'; };
+  const pick = id => { const k = kindOf(id), c = k ? { ...CATALOG[k.base], ...k } : CATALOG[id]; if (f.name.value.startsWith(cat(it).label) || !f.name.value.trim()) f.name.value = c.label; f.type.value = id; f.w.value = c.w; f.d.value = c.d; f.h.value = c.h; f.locked.checked = !!c.fixed; f.q.value = ''; f.q.placeholder = c.label; list(); apply(); };
+  const list = () => { const q = f.q.value.trim(), m = (q ? searchKinds(q, 40) : searchKinds('', 24, it.type)).map(v => [v.id, v]); $('#kinds', sheet).innerHTML = m.map(([id, k]) => `<button type="button" class="chip" role="option" data-kind="${id}" aria-selected="${id === it.kind}">${esc(k.label)}</button>`).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa or desk.</p>'; };
   f.q.oninput = list; $('#kinds', sheet).onclick = e => { const b = e.target.closest('[data-kind]'); if (b) pick(b.dataset.kind); }; list();
-  const apply = () => { const id = f.type.value, k = KINDS[id]; it.type = k ? k.base : id; if (k) it.kind = id; else delete it.kind; it.name = f.name.value.trim() || cat(it).label; const back = backWall(r, it); it.w = num(f.w.value, 4, 240, it.w); it.d = num(f.d.value, 4, 240, it.d); it.h = num(f.h.value, 1, 120, it.h); it.locked = f.locked.checked; if (back) toWall(r, it); keepIn(r, it); };
+  const apply = () => { const id = f.type.value, k = kindOf(id); it.type = k ? k.base : id; if (k) it.kind = id; else delete it.kind; it.name = f.name.value.trim() || cat(it).label; const back = backWall(r, it); it.w = num(f.w.value, 4, 240, it.w); it.d = num(f.d.value, 4, 240, it.d); it.h = num(f.h.value, 1, 120, it.h); it.locked = f.locked.checked; if (back) toWall(r, it); keepIn(r, it); };
   f.addEventListener('change', apply); f.onsubmit = apply;
   $('[data-turn]', sheet).onclick = () => { apply(); const b = backWall(r, it); it.r = (it.r + 1) % 4; if (b) toWall(r, it); keepIn(r, it); save(); render(); };
   $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} deleted`, r => { r.items = r.items.filter(i => i.id !== id); }); };
@@ -215,16 +218,43 @@ function kindSheet() {
   sheet.onclick = e => { const b = e.target.closest('[data-room]'); if (!b) return; sheet.onclick = null; const old = ROOM[r.kind]?.name; r.kind = b.dataset.room; if (!old || r.name.replace(/ \d+$/, '') === old || r.name === 'My room') r.name = nameRoom([], r.kind); save(); sheet.close(); render(); };
 }
 function addSheet() {
-  const kinds = q => (q ? findKinds(q).slice(0, 60) : Object.keys(CATALOG).filter(k => k !== 'other').map(k => [k, CATALOG[k]])).map(([k, c]) => `<button class="chip" data-add="${k}">${esc(c.label)}</button>`).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa or lamp.</p>';
-  open(`<h2>Add a piece</h2><label class="fld"><span>Search ${Object.keys(KINDS).length.toLocaleString()} kinds of furniture</span><input class="in" type="search" id="addq" autocomplete="off" placeholder="Queen bed, bar stool, piano…"></label><div class="list"><button class="chip" data-op="door">Door</button><button class="chip" data-op="window">Window</button><button class="chip" data-op="cut">Cut-out corner</button></div><div class="list" id="addl">${kinds('')}</div>`);
-  $('#addq', sheet).oninput = e => { $('#addl', sheet).innerHTML = kinds(e.target.value.trim()); };
-  sheet.onclick = e => {
-    const b = e.target.closest('.chip'); if (!b) return; sheet.onclick = null; const r = room(); sheet.close();
-    if (b.dataset.op === 'cut') { const C = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([cx, cy]) => { const w = Math.min(36, r.W / 3), h = Math.min(36, r.L / 3), q = { x0: cx ? r.W - w : 0, x1: cx ? r.W : w, y0: cy ? r.L - h : 0, y1: cy ? r.L : h }; return [r.items.reduce((s, i) => { const a = rect(i); return s + Math.max(0, Math.min(a.x1, q.x1) - Math.max(a.x0, q.x0)) * Math.max(0, Math.min(a.y1, q.y1) - Math.max(a.y0, q.y0)); }, 0), q]; }).sort((a, b) => a[0] - b[0]); (r.cuts ||= []).push(C[0][1]); save(); render(); return cutSheet(r.cuts.length - 1); }
-    if (b.dataset.op) { const k = b.dataset.op; r[k + 's'].push({ wall: k === 'door' ? 3 : 1, pos: r.L / 2, width: Math.min(r.L, k === 'door' ? 32 : 36) }); save(); render(); toast(`${k === 'door' ? 'Door' : 'Window'} added. Drag it into place.`); return; }
-    const it = make(b.dataset.add), same = r.items.filter(i => i.type === it.type).length; if (same) it.name += ' ' + (same + 1);
+  const sz = v => `${v.w}×${v.d} in`, PAGE = 40; let group = '', page = 0, q = '';
+  const chip = (id, v) => `<button class="chip" data-kind="${esc(id)}">${esc(v.label)}<small class="mute"> ${sz(v)}</small></button>`;
+  const base = () => Object.keys(CATALOG).filter(k => k !== 'other').map(k => `<button class="chip" data-add="${k}">${esc(CATALOG[k].label)}</button>`).join('');
+  const body = () => {
+    if (!q && !group) return `<div class="list">${base()}</div><h3 class="sm">Browse by place</h3><div class="chips">${groups().map(g => `<button class="chip" data-group="${g.id}">${esc(g.label)} <small class="mute">${g.n.toLocaleString()}</small></button>`).join('')}</div>`;
+    const m = q ? searchKinds(q, PAGE * (page + 1)) : browse(group, 0, PAGE * (page + 1));
+    return `${group && !q ? `<p><button class="chip" data-group="">‹ All places</button></p>` : ''}<div class="list">${m.map(v => chip(v.id, v)).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa, walnut or 48 desk.</p>'}</div>${m.length >= PAGE * (page + 1) ? '<p><button class="btn" data-more="1">Show more</button></p>' : ''}`;
+  };
+  const paint = () => { $('#addl', sheet).innerHTML = body(); };
+  // pick a width, material, style and configuration of one kind, then add it
+  const options = full => {
+    const [id, sfx = ''] = full.split('~'), pre = sfx ? sfx.split('.').map(x => parseInt(x, 36) || 0) : [0, 0, 0, 0], A = axesOf(id), k0 = kindOf(id), sel = (n, l, arr, fmt) => arr.length < 2 ? '' : `<label class="fld"><span>${l}</span><select class="in" name="${n}">${arr.map((x, i) => `<option value="${i}" ${i === pre[n === 's' ? 0 : n === 'm' ? 1 : n === 'y' ? 2 : 3] ? 'selected' : ''}>${esc(fmt ? fmt(x) : x || 'Any')}</option>`).join('')}</select></label>`;
+    const vid = f => buildId(id, +f.s?.value || 0, +f.m?.value || 0, +f.y?.value || 0, +f.c?.value || 0);
+    $('#addl', sheet).innerHTML = `<form id="opt"><h3>${esc(k0.label)}</h3>${sel('s', 'Width', A.sizes, z => `${z.w} in wide`)}${sel('m', 'Material or finish', A.materials, x => x || 'Standard')}${sel('y', 'Style', A.styles, x => x || 'Any')}${sel('c', 'Configuration', A.configs, x => x || 'Standard')}<p class="sm" id="optp"></p><div class="row"><button type="button" class="btn" data-back="1">Back</button><button type="button" class="btn main" data-addv="1">Add to room</button></div></form>`;
+    const f = $('#opt', sheet), upd = () => { let v = variant(vid(f)); if (!v) { f.m.value = 0; v = variant(vid(f)); } $('#optp', sheet).textContent = `${v.label}: ${v.w} × ${v.d} × ${v.h} in`; f.dataset.vid = v.id; };
+    f.onchange = upd; upd();
+  };
+  open(`<h2>Add a piece</h2><label class="fld"><span id="addn">Search furniture, fixtures and equipment</span><input class="in" type="search" id="addq" autocomplete="off" placeholder="Queen bed, walnut dresser, 48 desk, pew…"></label><div class="list"><button class="chip" data-op="door">Door</button><button class="chip" data-op="window">Window</button><button class="chip" data-op="cut">Cut-out corner</button></div><div id="addl"></div>`);
+  paint(); setTimeout(() => { growKinds(); if (sheet.open && $('#addn', sheet)) $('#addn', sheet).textContent = `Search ${namedCount().toLocaleString()} kinds and ${kindCount().toLocaleString()} variants`; }, 60);
+  $('#addq', sheet).oninput = e => { q = e.target.value.trim(); page = 0; paint(); };
+  const add = type => {
+    const r = room(); sheet.close();
+    const it = make(type), same = r.items.filter(i => i.type === it.type).length; if (same) it.name += ' ' + (same + 1);
     let best = 1e9, at; for (let w = 0; w < 4; w++) for (let p = 0; p <= 1; p += .1) { const c = { ...it, r: w }; const len = w % 2 ? r.L : r.W, u = c.w / 2 + p * Math.max(0, len - c.w); if (w % 2) c.y = u; else c.x = u; toWall(r, c); keepIn(r, c); const v = cost(r, [...r.items, c], { goals: {} }).hard; if (v < best - 1e-6) { best = v; at = c; } }
     r.items.push(at); save(); render(); itemSheet(at.id);
+  };
+  sheet.onclick = e => {
+    const t = e.target; if (t.closest('select')) return;
+    if (t.closest('[data-more]')) { page++; paint(); return; }
+    const g = t.closest('[data-group]'); if (g) { group = g.dataset.group; page = 0; paint(); return; }
+    if (t.closest('[data-back]')) { paint(); return; }
+    const kb = t.closest('[data-kind]'); if (kb) { options(kb.dataset.kind); return; }
+    if (t.closest('[data-addv]')) { sheet.onclick = null; add($('#opt', sheet).dataset.vid); return; }
+    const b = t.closest('.chip'); if (!b) return; sheet.onclick = null; const r = room();
+    if (b.dataset.op === 'cut') { sheet.close(); const C = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([cx, cy]) => { const w = Math.min(36, r.W / 3), h = Math.min(36, r.L / 3), q = { x0: cx ? r.W - w : 0, x1: cx ? r.W : w, y0: cy ? r.L - h : 0, y1: cy ? r.L : h }; return [r.items.reduce((s, i) => { const a = rect(i); return s + Math.max(0, Math.min(a.x1, q.x1) - Math.max(a.x0, q.x0)) * Math.max(0, Math.min(a.y1, q.y1) - Math.max(a.y0, q.y0)); }, 0), q]; }).sort((a, b) => a[0] - b[0]); (r.cuts ||= []).push(C[0][1]); save(); render(); return cutSheet(r.cuts.length - 1); }
+    if (b.dataset.op) { sheet.close(); const k = b.dataset.op; r[k + 's'].push({ wall: k === 'door' ? 3 : 1, pos: r.L / 2, width: Math.min(r.L, k === 'door' ? 32 : 36) }); save(); render(); toast(`${k === 'door' ? 'Door' : 'Window'} added. Drag it into place.`); return; }
+    add(b.dataset.add);
   };
 }
 const ftIn = (n, l, v) => `<fieldset class="fld" style="border:0;padding:0;margin:0 0 14px"><legend style="font-size:.9rem;font-weight:650;margin-bottom:5px;padding:0">${l}</legend><div class="ft"><input class="in" aria-label="${l}, feet" name="${n}f" type="number" inputmode="numeric" min="3" max="60" value="${Math.floor(v / 12)}"><span>ft</span><input class="in" aria-label="${l}, inches" name="${n}i" type="number" inputmode="decimal" min="0" max="11.9" step="any" value="${Math.round(v % 12)}"><span>in</span></div></fieldset>`;
@@ -419,7 +449,7 @@ function paint() {
 }
 function stopLive() { if (!sc) return; sc.done = true; cancelAnimationFrame(sc.raf); removeEventListener('deviceorientation', onTurn); sc.stream?.getTracks().forEach(t => t.stop()); sc.lock?.release?.().catch(() => {}); if (eye) eye.on = null; }
 function closeScan() { mark(false); stopLive(); sc?.brain?.terminate(); sc = null; if (scanner.open) scanner.close(); scanner.innerHTML = ''; }
-const roomKind = it => guessRoom([...it.map(i => i.type), ...it.flatMap(i => (KINDS[i.kind]?.label || '').toLowerCase().split(/\s+/))])?.id || 'living-room';
+const roomKind = it => guessRoom([...it.map(i => i.type), ...it.flatMap(i => (kindOf(i.kind)?.label || '').toLowerCase().split(/\s+/))])?.id || 'living-room';
 const nameRoom = (it, kind = roomKind(it)) => { const b = ROOM[kind]?.name || 'Room'; let n = b, k = 2; while (db.rooms.some(r => r.name === n)) n = `${b} ${k++}`; return n; };
 // What to improve when nobody has asked for anything in particular.
 function autoPlan(r) {
@@ -494,6 +524,7 @@ const act = {
   guide: () => guideSheet(), on: () => { if (!db.me && !db.askedH && !db.rooms.some(r => r.scan)) return heightSheet(); notice = ''; render(); cameraOn(); }, auto: () => { ask = askErr = notice = ''; go(autoPlan(room())); }, sample: () => { const s = sample(); db.rooms.push(s); db.cur = s.id; save(); render(); scrollTo(0, 0); },
   blank: () => { const r = newRoom(); db.rooms.push(r); db.cur = r.id; ask = askErr = ''; save(); render(); sizeSheet(); },
   rooms: roomsSheet, add: addSheet, kind: kindSheet, dshuffle: () => { decorSeed++; render(); }, dstyle: () => {}, size: sizeSheet, back: () => { run++; res = null; notice = askErr = ''; render(); scrollTo(0, 0); }, retry: () => go(res.plan),
+  more: async () => { if (!res?.options || res.moreBusy) return; const me = res, r = room(); me.moreBusy = 'Looking for more ways'; render(); try { const had = me.options.length; await moreLayouts(r, me.plan, me, s => { if (res === me) me.moreBusy = s; const el = $('[role=status]'); if (el && res === me) el.textContent = s; }); if (me.options.length > had) { me.i = had; me.show = 'after'; } } catch (e) { console.error(e); me.done = true; } me.moreBusy = ''; if (res === me) { render(); if (me.show === 'after') show('after'); } },
   use: () => { const o = res.options[res.i]; res = null; undoable('Plan updated to the new layout', r => { r.items = o.items.map(({ added, ...i }) => i); }); scrollTo(0, 0); },
   copylog: () => { const t = [`Roomshift, ${navigator.userAgent}`, `setting ${MODES[mode()]}, isolated ${self.crossOriginIsolated}, cores ${navigator.hardwareConcurrency}`, ...(db.log || [])].join('\n'); navigator.clipboard?.writeText(t).then(() => toast('Copied. Paste it in a message to whoever is helping.'), () => toast('Copying is blocked here. Take a screenshot instead.')); }, news: loadNews, shuffle: () => { hand = deal(6); bi = 0; dropIn = true; render(); $('[data-do=shuffle]').focus({ preventScroll: true }); }, keep: () => { const id = hand[bi].id; db.saved = db.saved.includes(id) ? db.saved.filter(i => i !== id) : [...db.saved, id]; save(); render(); },
 };

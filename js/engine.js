@@ -118,7 +118,80 @@ const band = (v, a, b, soft) => v < a ? clamp(1 - (a - v) / soft, 0, 1) : v > b 
 const surface = it => it.w * it.d * cat(it).surf / 144;
 const storage = it => it.w * it.d * it.h * cat(it).store / 1728;
 
+const seatsOf = c => c.items.filter(i => cat(i).seat && !c.items.some(t => tucks(i, t) === i && gap(rect(i), rect(t)) < 2));
+// The way an item faces after the room is mirrored left to right (axis 0) or top to bottom (axis 1).
+const mirrorR = (r, axis) => axis ? [2, 1, 0, 3][r] : [0, 3, 2, 1][r];
+// Is a straight walk of the given half-width between two points clear of furniture?
+function lineClear(c, a, b, half) {
+  const n = Math.max(2, Math.ceil(dist(a, b) / G)); let ok = 0, all = 0;
+  for (let t = 0; t <= n; t++) {
+    const x = a.x + (b.x - a.x) * t / n, y = a.y + (b.y - a.y) * t / n; all++;
+    const z = { x0: x - half, x1: x + half, y0: y - half, y1: y + half };
+    if (!c.items.some(i => i.h > 6 && inter(z, rect(i)) > 4)) ok++;
+  }
+  return ok / all;
+}
 const GOAL = {
+  conv: c => {
+    const s = seatsOf(c); if (s.length < 2) return 0;
+    const tb = c.items.find(i => i.type === 'coffee'), f = tb ? { x: tb.x, y: tb.y } : { x: s.reduce((a, i) => a + i.x, 0) / s.length, y: s.reduce((a, i) => a + i.y, 0) / s.length };
+    let v = s.reduce((a, i) => a + .45 * clamp(facing(i, f), 0, 1) + .35 * band(dist(i, f), 30, 84, 40) + .2 * band(dist(i, f), 0, 120, 60), 0) / s.length;
+    const q = new Set(s.map(i => (i.x < f.x ? 1 : 0) + (i.y < f.y ? 2 : 0))); return v * (.7 + .3 * Math.min(1, q.size / Math.min(3, s.length)));
+  },
+  zones: c => {
+    const I = t => c.items.find(i => i.type === t), bed = I('bed'), desk = I('desk'), couch = I('couch'); let s = 0, n = 0;
+    if (bed && desk) { n++; s += band(gap(rect(bed), rect(desk)), 60, 999, 48); }
+    if (couch && desk) { n++; s += band(gap(rect(couch), rect(desk)), 48, 999, 36); }
+    if (bed && couch) { n++; s += band(gap(rect(bed), rect(couch)), 48, 999, 36); }
+    const ns = I('nightstand'); if (bed && ns) { n++; s += band(gap(rect(bed), rect(ns)), 0, 12, 40); }
+    return n ? .6 * s / n + .4 * Math.min(1, GOAL.open(c)) : 0;
+  },
+  sym: c => {
+    const mv = c.items; if (mv.length < 2) return 0; let best = 0;
+    for (const axis of [0, 1]) {
+      const line = axis ? c.room.L / 2 : c.room.W / 2; let sc = 0;
+      for (const i of mv) {
+        const m = axis ? { x: i.x, y: 2 * line - i.y } : { x: 2 * line - i.x, y: i.y }, onAxis = Math.abs((axis ? i.y : i.x) - line) < 10 && mirrorR(i.r, axis) === i.r;
+        if (onAxis) { sc += 1; continue; }
+        let d = 99; for (const o of mv) if (o !== i && o.type === i.type && Math.abs(o.w - i.w) < i.w * .25 + 2 && mirrorR(i.r, axis) === o.r) d = Math.min(d, dist(o, m));
+        sc += clamp(1 - d / 40, 0, 1);
+      }
+      best = Math.max(best, sc / mv.length);
+    }
+    return best;
+  },
+  hug: c => {
+    const a = c.items.filter(i => cat(i).wall >= .4 && !tucked(i, c.items)); if (!a.length) return 0;
+    return a.reduce((v, i) => v + clamp(1 - Math.max(0, backGap(c.room, rect(i), i.r) - 2) / 24, 0, 1), 0) / a.length;
+  },
+  float: c => {
+    const a = c.items.filter(i => ['couch', 'armchair', 'desk', 'bed', 'coffee'].includes(i.type)); if (!a.length) return 0;
+    return a.reduce((v, i) => v + (i.type === 'bed' ? 1 : band(backGap(c.room, rect(i), i.r), 10, 60, 14)), 0) / a.length;
+  },
+  traffic: c => {
+    const doors = c.room.doors.map(d => mid(zone(c.room, d, 12))), mids = [{ x: c.room.W / 2, y: c.room.L / 2 }, ...c.room.windows.map(w => mid(zone(c.room, w, 20)))]; if (!doors.length) return GOAL.flow(c);
+    let v = 0, n = 0; for (const d of doors) for (const m of mids) { v += lineClear(c, d, m, 15); n++; }
+    for (let a = 0; a < doors.length; a++) for (let b = a + 1; b < doors.length; b++) { v += lineClear(c, doors[a], doors[b], 15); n++; }
+    return .65 * v / n + .35 * GOAL.flow(c);
+  },
+  wheel: c => {
+    const w = c.walk4 ? c.walk4() : null, b = c.big, turn = Math.min(1, Math.min(b.x1 - b.x0, b.y1 - b.y0) / 60);
+    return .45 * (w ? w.n / Math.max(1, c.free) : 0) + .35 * turn + .2 * GOAL.flow(c);
+  },
+  kids: c => {
+    const tall = c.items.filter(i => i.h >= 48 && !cat(i).fixed), win = c.room.windows.map(w => zone(c.room, w, 12));
+    const hug = tall.length ? tall.reduce((v, i) => v + clamp(1 - Math.max(0, backGap(c.room, rect(i), i.r) - 2) / 12, 0, 1), 0) / tall.length : 1;
+    const cord = win.length ? 1 - Math.min(1, win.reduce((v, z) => v + c.items.filter(i => i.h >= 24 && inter(z, rect(i)) > 4).length, 0) / win.length) : 1;
+    return .4 * Math.min(1, GOAL.open(c)) + .3 * hug + .15 * cord + .15 * GOAL.flow(c);
+  },
+  pets: c => {
+    const win = c.room.windows.map(w => zone(c.room, w, 30)), perch = win.length ? win.filter(z => c.items.some(i => i.h >= 12 && i.h <= 34 && inter(z, rect(i)) > 20)).length / win.length : .5;
+    return .4 * Math.min(1, GOAL.open(c)) + .35 * perch + .25 * GOAL.flow(c);
+  },
+  multi: c => {
+    const sf = c.items.reduce((v, i) => v + surface(i), 0), st = c.items.reduce((v, i) => v + storage(i), 0);
+    return .5 * clamp((sf + st / 3) / (c.A / 144 * .55), 0, 1) + .5 * Math.min(1, GOAL.open(c));
+  },
   open: c => c.big.score * G * G / c.A * 2,
   flow: c => c.walk3().n / Math.max(1, c.free),
   counter: c => {
@@ -158,12 +231,14 @@ const GOAL = {
 export const GOALS = {
   open: 'More open floor', counter: 'More counter space', storage: 'More storage', flow: 'Easier to walk through', work: 'Better place to work',
   light: 'More daylight', social: 'Better for guests', sleep: 'Calmer place to sleep', tv: 'Better TV viewing',
+  conv: 'A spot for conversation', zones: 'Separate zones for work, sleep and play', sym: 'Balanced and symmetric', hug: 'Furniture along the walls', float: 'Furniture floating in the room',
+  traffic: 'Clear paths through the room', wheel: 'Wheelchair accessible', kids: 'Safe for kids', pets: 'Good for pets', multi: 'Multifunction small space',
 };
 const PAIR = { nightstand: ['bed'], chair: ['desk', 'dining'], coffee: ['couch'], side: ['couch', 'armchair', 'bed'], stool: ['cart', 'counter', 'dining'] };
 
 function context(room, items) {
   const g = grid(room, items); let free = 0; for (const v of g.occ) if (!(v & 5)) free++;
-  let w3; return { room, items, g, free, A: room.W * room.L - cutsOf(room).reduce((s, c) => s + area(c), 0), big: biggest(g), walk2: walk(room, g, 4), walk3: () => w3 ||= walk(room, g, 6) };
+  let w3, w4; return { room, items, g, free, A: room.W * room.L - cutsOf(room).reduce((s, c) => s + area(c), 0), big: biggest(g), walk2: walk(room, g, 4), walk3: () => w3 ||= walk(room, g, 6), walk4: () => w4 ||= walk(room, g, 8) };
 }
 // Lower is better. hard = things that would make the layout unusable.
 export function cost(room, items, plan, orig) {
@@ -265,11 +340,17 @@ const ADD = {
 };
 const SPARE = ['stool', 'bench', 'side', 'box', 'coffee', 'plant', 'armchair', 'bike', 'shelf', 'treadmill'];
 
-export async function layouts(room, plan, onStep = () => {}) {
+function setup(room, plan) {
   const cur = copy(room.items), gone = new Set(plan.remove || []), asked = [];
   let base = cur.filter(i => !gone.has(i.type)).map(i => ({ ...i, locked: i.locked && !(plan.unlock || []).includes(i.type) || (plan.lock || []).includes(i.type) || !!plan.lockAll }));
   for (const t of plan.add || []) { const n = keepIn(room, make(t, { x: room.W / 2, y: room.L / 2, locked: false, added: true })); base.push(n); asked.push(n); }
-  const orig = new Map(cur.map(i => [i.id, i])), before = metrics(room, cur), now = cost(room, cur, plan, orig), seed = (Math.random() * 1e9) | 0;
+  return { cur, gone, asked, base, orig: new Map(cur.map(i => [i.id, i])) };
+}
+// Average distance (inches) the pieces sit apart in two layouts of the same room; turning a piece counts as 18.
+const apart = (a, b) => { const m = new Map(b.map(i => [i.id, i])); let s = 0, n = 0; for (const i of a) { const o = m.get(i.id); if (o) { s += dist(i, o) + (i.r !== o.r ? 18 : 0); n++; } } return n ? s / n : 99; };
+export async function layouts(room, plan, onStep = () => {}) {
+  const { cur, gone, asked, base, orig } = setup(room, plan);
+  const before = metrics(room, cur), now = cost(room, cur, plan, orig), seed = (Math.random() * 1e9) | 0;
   const steps = base.length > 12 ? 5000 : 4000, out = [];
   const run = async (b, p, n = steps) => { const a = await search(room, b, p, { steps: n, seed: seed + 1, orig }), c = await search(room, b, p, { steps: n, seed: seed + 2, orig }); return a.total < c.total ? a : c; };
   onStep('Trying small changes');
@@ -303,11 +384,68 @@ export async function layouts(room, plan, onStep = () => {}) {
     if (['easy', 'full'].includes(o.kind) && top && !plan.near?.length && !asked.length && !gone.size && metrics(room, o.items).goal[top] < before.goal[top] + .02) continue;
     const ez = good.find(g => g.kind === 'easy'); if (o.kind === 'full' && ez && top && metrics(room, o.items).goal[top] < ez.metrics.goal[top] + .01) continue; // a bigger job has to earn it
     const sig = o.items.map(i => i.id + Math.round(i.x / 12) + ',' + Math.round(i.y / 12) + i.r).join();
-    if (good.some(g => g.sig === sig)) continue;
+    if (good.some(g => g.sig === sig || (o.kind === g.kind || o.items.length === g.items.length) && apart(o.items, g.items) < 8)) continue;
     o.items = o.items.map(i => ({ ...i, locked: orig.has(i.id) ? orig.get(i.id).locked : false, x: Math.round(i.x * 2) / 2, y: Math.round(i.y * 2) / 2 }));
     good.push({ ...o, sig, metrics: metrics(room, o.items), moves: describe(room, cur, o.items) });
   }
-  return { before, options: good, blocked: now.hard > .3 };
+  return { before, options: good, blocked: now.hard > .3, more: { next: 0, seed, miss: 0 }, done: base.length < 2 };
+}
+// Layout styles offered under "show more". goals: what the search aims for on top of the request. need: when it makes sense for the room.
+const has = (items, t) => items.some(i => i.type === t), seatN = items => items.filter(i => cat(i).seat).length;
+const STRATS = [
+  { id: 'conv', title: 'Conversation area', why: 'Seats face each other around one spot', goals: { conv: 1, open: .3 }, key: 'conv', rugs: true, need: b => seatN(b) >= 2 },
+  { id: 'zones', title: 'Zones for sleep, work and play', why: 'Each use gets its own corner', goals: { zones: 1, open: .4 }, key: 'zones', rugs: true, need: b => (has(b, 'bed') && (has(b, 'desk') || has(b, 'couch'))) || (has(b, 'couch') && has(b, 'desk')) || b.length >= 7 },
+  { id: 'traffic', title: 'Traffic flow first', why: 'Straight, clear paths from every door', goals: { traffic: 1, flow: .6 }, key: 'traffic', need: (b, r) => r.doors.length > 0 },
+  { id: 'sym', title: 'Balanced and symmetric', why: 'Matching pieces mirror each other', goals: { sym: 1 }, key: 'sym', need: b => b.filter(i => !i.locked).length >= 3 },
+  { id: 'hug', title: 'Along the walls', why: 'Everything against a wall, middle kept open', goals: { hug: 1, open: .7 }, key: 'hug', need: b => b.filter(i => !i.locked).length >= 2 },
+  { id: 'float', title: 'Floating furniture', why: 'Seating and desks pulled off the walls', goals: { float: 1, conv: .5 }, key: 'float', rugs: true, need: b => has(b, 'couch') || has(b, 'armchair') || has(b, 'desk') },
+  { id: 'storage', title: 'Most storage', why: 'Storage pieces kept easy to open', goals: { storage: 1.2, flow: .3 }, key: 'storage', need: b => b.some(i => cat(i).store > .3) },
+  { id: 'wheel', title: 'Wheelchair accessible', why: '4 ft paths and a 5 ft turning space', goals: { wheel: 1, flow: .5 }, key: 'wheel', need: () => true },
+  { id: 'kids', title: 'Safe for kids', why: 'Tall pieces against walls, floor kept clear', goals: { kids: 1 }, key: 'kids', need: () => true },
+  { id: 'pets', title: 'Good for pets', why: 'Low perch at a window, room to run', goals: { pets: 1 }, key: 'pets', need: (b, r) => r.windows.length > 0 },
+  { id: 'multi', title: 'Small space, many uses', why: 'More surface and storage per square foot', goals: { multi: 1, open: .4 }, key: 'multi', need: (b, r) => r.W * r.L < 40000 },
+  { id: 'islands', title: 'Furniture islands', why: 'Groups on rugs in the middle, aisles around them', goals: { zones: .8, float: .8, conv: .6, traffic: .5 }, key: 'float', rugs: true, need: (b, r) => r.W * r.L > 21600 && b.length >= 5 },
+];
+const REMIX = 8;
+// Standard rug sizes in inches, smallest first.
+const RUGS = [[60, 96], [72, 108], [96, 120], [108, 144], [120, 168]];
+// Rug under each cluster of seating (two or more seats and a table within reach of each other).
+export function rugsFor(room, items) {
+  const seats = items.filter(i => ['couch', 'armchair', 'coffee', 'side'].includes(i.type) || (cat(i).seat && !tucked(i, items))), out = [], used = new Set();
+  for (const a of seats) {
+    if (used.has(a)) continue; const grp = [a]; used.add(a);
+    for (let k = 0; k < grp.length; k++) for (const o of seats) if (!used.has(o) && gap(rect(grp[k]), rect(o)) < 36) { used.add(o); grp.push(o); }
+    if (grp.filter(i => cat(i).seat).length < 2) continue;
+    const x0 = Math.min(...grp.map(i => rect(i).x0)) - 12, x1 = Math.max(...grp.map(i => rect(i).x1)) + 12, y0 = Math.min(...grp.map(i => rect(i).y0)) - 12, y1 = Math.max(...grp.map(i => rect(i).y1)) + 12, w = x1 - x0, d = y1 - y0;
+    const rg = RUGS.find(([a1, b1]) => (w <= a1 && d <= b1) || (w <= b1 && d <= a1)) || RUGS[RUGS.length - 1], long = w >= d, rw = long ? rg[1] : rg[0], rd = long ? rg[0] : rg[1], cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    out.push({ x0: Math.max(0, cx - rw / 2), x1: Math.min(room.W, cx + rw / 2), y0: Math.max(0, cy - rd / 2), y1: Math.min(room.L, cy + rd / 2), size: `${Math.round(Math.min(rw, rd) / 12)} × ${Math.round(Math.max(rw, rd) / 12)} ft`, label: 'seating group' });
+  }
+  return out;
+}
+// Another few layouts, one style at a time. Appends to res.options and says whether any are left.
+export async function moreLayouts(room, plan, res, onStep = () => {}, want = 3) {
+  const { cur, gone, asked, base, orig } = setup(room, plan), st = res.more ||= { next: 0, seed: (Math.random() * 1e9) | 0, miss: 0 };
+  const mine = Object.keys(plan.goals), order = STRATS.filter(d => d.need(base, room)).sort((a, b) => Object.keys(b.goals).filter(k => mine.includes(k)).length - Object.keys(a.goals).filter(k => mine.includes(k)).length);
+  const top = Object.entries(plan.goals).sort((a, b) => b[1] - a[1])[0]?.[0], total = order.length + REMIX, added = [], steps = base.length > 12 ? 2400 : 2000, before = res.before || metrics(room, cur);
+  const lowest = o => o.hard <= Math.max(.02, asked.length ? .02 : cost(room, cur, plan, orig).hard - .01);
+  while (added.length < want && st.next < total) {
+    const n = st.next++, def = n < order.length ? order[n] : { id: 'remix', title: 'Another take', why: 'A fresh search with the same goals', goals: {}, key: top, push: 1.3, hot: 8 };
+    onStep(def.id === 'remix' ? 'Trying another arrangement' : `Trying: ${def.title.toLowerCase()}`);
+    const goals = { ...Object.fromEntries(Object.entries(plan.goals).map(([k, v]) => [k, v * .6])), ...def.goals }, p = { ...plan, goals, effort: def.id === 'remix' ? .5 : .3, push: def.push || 1.5 };
+    const r = await search(room, base, p, { steps, seed: st.seed + 17 * n + 3, orig, hot: def.hot || 6 });
+    if (!lowest(r)) continue;
+    const m = metrics(room, r.items);
+    if (def.key && def.id !== 'remix' && m.goal[def.key] < before.goal[def.key] + .03 && before.goal[def.key] < .95) continue;
+    if (top && m.goal[top] != null && m.goal[top] < before.goal[top] - .1 && !asked.length) continue;
+    if (!asked.length && !gone.size && apart(r.items, cur) < 8) continue;
+    if ([...res.options, ...added].some(g => g.items.length === r.items.length && apart(r.items, g.items) < 8)) continue;
+    const items = r.items.map(i => ({ ...i, locked: orig.has(i.id) ? orig.get(i.id).locked : false, x: Math.round(i.x * 2) / 2, y: Math.round(i.y * 2) / 2 }));
+    const sig = items.map(i => i.id + Math.round(i.x / 12) + ',' + Math.round(i.y / 12) + i.r).join();
+    const o = { kind: 'style', style: def.id, key: def.key, title: def.title, why: def.why, ...r, items, sig, metrics: m, moves: describe(room, cur, items), rugs: def.rugs || def.id === 'remix' ? rugsFor(room, items) : [] };
+    added.push(o);
+  }
+  res.options.push(...added); res.done = st.next >= total;
+  return { options: added, done: res.done };
 }
 export const ftin = v => { v = Math.round(v); const f = Math.floor(v / 12), i = v % 12; return f ? (i ? `${f} ft ${i} in` : `${f} ft`) : `${i} in`; };
 export function wallName(room, w) {
