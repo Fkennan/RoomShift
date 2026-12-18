@@ -217,7 +217,7 @@ export class RoomFit {
   finalize(best) {
     const raw = { th: best.th, d: best.d, n: best.n }; let th = best.th, d = best.d, n = best.n; const start = this.frames[0].head; // call the wall nearest to where the scan started wall 1
     for (let k = 0; k < 4 && Math.abs(wrap(th - start)) > 46 * RAD; k++) { th += Math.PI / 2; d = [d[1], d[2], d[3], d[0]]; n = [n[1], n[2], n[3], n[0]]; }
-    const f = { raw, th: wrap(th), d, n, v: best.cost }; const sc = this.scale(f); f.camH = sc.h; f.sd = sc.sd; const k = f.camH, lim = v => Math.max(30, Math.min(480, v)); f.W = Math.round(lim((d[1] + d[3]) * k)); f.L = Math.round(lim((d[0] + d[2]) * k));
+    const f = { raw, th: wrap(th), d, n, v: best.cost }; const sc = this.scale(f); f.camH = sc.h; f.sd = sc.sd; const k = f.camH, lim = v => Math.max(30, Math.min(1200, v)); f.W = Math.round(lim((d[1] + d[3]) * k)); f.L = Math.round(lim((d[0] + d[2]) * k));
     f.guessed = n.filter(v => v < .015).length; f.cuts = []; f.cw = []; this.fit = f; this.shape(f); this.learnUp(f); return f;
   }
   // How badly the walls seen disagree with a finished room shape: lower is better.
@@ -246,10 +246,12 @@ export class RoomFit {
       const span = Math.max(...out.map(q => lat(q, k))) - Math.min(...out.map(q => lat(q, k))); if (span < .4) continue;
       d[k] = wq(out.map(q => [nv(q, k), q.w]), .5);
     }
-    const k0 = f.camH, W = Math.round(Math.max(30, Math.min(480, (d[1] + d[3]) * k0))), Ln = Math.round(Math.max(30, Math.min(480, (d[0] + d[2]) * k0)));
+    const k0 = f.camH, W = Math.round(Math.max(30, Math.min(1200, (d[1] + d[3]) * k0))), Ln = Math.round(Math.max(30, Math.min(1200, (d[0] + d[2]) * k0)));
     const X = q => (q.R + d[3]) / (d[1] + d[3]) * W, Y = q => (d[0] - q.P) / (d[0] + d[2]) * Ln, G = 6, nx = Math.ceil(W / G), ny = Math.ceil(Ln / G), free = new Uint16Array(nx * ny), wallAt = [];
     for (const q of pts) { const x = X(q), y = Y(q), cx = X({ P: q.cam[0], R: q.cam[1] }), cy = Y({ P: q.cam[0], R: q.cam[1] }), n = Math.ceil(Math.hypot(x - cx, y - cy) / 3); for (let i = 0; i < n * .9; i++) { const u = cx + (x - cx) * i / n, v = cy + (y - cy) * i / n, gx = Math.floor(u / G), gy = Math.floor(v / G); if (gx >= 0 && gy >= 0 && gx < nx && gy < ny) free[gy * nx + gx]++; } wallAt.push([x, y, q.w]); }
-    const share = (x0, y0, x1, y1) => { let n = 0, t = 0; for (let y = Math.floor(y0 / G); y < Math.ceil(y1 / G); y++) for (let x = Math.floor(x0 / G); x < Math.ceil(x1 / G); x++) if (x >= 0 && y >= 0 && x < nx && y < ny) { t++; n += free[y * nx + x] > 1; } return t ? n / t : 0; };
+    // free cells counted with a running-sum grid, so every block of the corner search costs the same however big the room
+    const K = nx + 1, I = new Int32Array(K * (ny + 1)); for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) I[(y + 1) * K + x + 1] = (free[y * nx + x] > 1 ? 1 : 0) + I[y * K + x + 1] + I[(y + 1) * K + x] - I[y * K + x];
+    const share = (x0, y0, x1, y1) => { const a = Math.max(0, Math.floor(x0 / G)), b = Math.max(0, Math.floor(y0 / G)), c = Math.min(nx, Math.ceil(x1 / G)), e = Math.min(ny, Math.ceil(y1 / G)); if (c <= a || e <= b) return 0; return (I[e * K + c] - I[b * K + c] - I[e * K + a] + I[b * K + a]) / ((c - a) * (e - b)); };
     const edgeSeen = (x0, y0, x1, y1, vert) => { const len = vert ? y1 - y0 : x1 - x0, bins = new Float32Array(Math.max(1, Math.floor(len / 12))), at = []; for (const [x, y, w] of wallAt) { const along = vert ? y - y0 : x - x0, off = vert ? x - x0 : y - y0; if (along >= 0 && along < len && Math.abs(off) < 9) { bins[Math.min(bins.length - 1, Math.floor(along / 12))] += w; at.push(off); } } return { cover: bins.reduce((a, b) => a + (b >= 4), 0) / bins.length, off: at.length ? at.sort((a, b) => a - b)[at.length >> 1] : 0 }; };
     const cuts = [];
     for (const [cx, cy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { // each corner: the largest unseen block whose two inner walls were seen

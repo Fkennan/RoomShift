@@ -74,7 +74,7 @@ function paint({ G: g, nx, ny, occ }, r, v) {
 const pool = {};
 const scratch = (name, T, n, zero = true) => { let a = pool[name]; if (!a || a.length < n) a = pool[name] = new T(n); else if (zero) a.fill(0, 0, n); return a; };
 function grid(room, items) {
-  const b = base(room), occ = scratch('occ', Uint8Array, b.occ.length, false), g = { G: b.G, nx: b.nx, ny: b.ny, occ };
+  const b = base(room), occ = scratch('occ', Uint8Array, b.occ.length, false).subarray(0, b.occ.length), g = { G: b.G, nx: b.nx, ny: b.ny, occ };
   occ.set(b.occ);
   for (const it of items) paint(g, rect(it), 1);
   return g;
