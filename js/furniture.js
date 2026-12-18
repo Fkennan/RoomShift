@@ -2,6 +2,8 @@
 // (w along the back, d front to back, h height). Every kind belongs to one of the base types in catalog.js,
 // which the layout engine knows how to arrange; the kind adds its own size, name and any different needs.
 // Families are written as sizes x styles: "Queen" x "platform" x "bed" is a Queen platform bed.
+import { more } from './furniture-more.js';
+import { bind, ensure } from './variants.js';
 const KINDS = {};
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -112,6 +114,7 @@ fam('other', '', [['Two-drawer file cabinet', 15, 25, 28], ['Four-drawer file ca
   ['Pool table', 100, 56, 31, { wall: 0 }], ['Air hockey table', 84, 48, 32, { wall: 0 }], ['Foosball table', 56, 30, 36, { wall: 0 }], ['Arcade cabinet', 26, 30, 70], ['Poker table', 84, 42, 30, { wall: 0 }], ['Vending machine', 39, 35, 72, { heavy: 4 }], ['Water cooler', 13, 13, 40], ['Coffee station', 48, 20, 36], ['Kiln', 30, 30, 40], ['Pottery wheel', 24, 30, 24],
   ['Loom', 48, 36, 48], ['Printing press', 48, 30, 48], ['3D printer table', 30, 24, 30], ['Tool chest', 26, 18, 40], ['Tool cabinet', 36, 18, 72], ['Metal shelving unit', 48, 18, 72], ['Pegboard bench', 60, 24, 72], ['Generator', 25, 22, 22], ['Table saw', 40, 30, 34], ['Drill press', 20, 30, 64]], ['', 'gray', 'black']);
 
+
 // One plain kind for each size of each base type is what the scanner chooses between: style cannot be seen
 // reliably, size can.
 // For seats the size says little, so only everyday kinds are offered.
@@ -125,8 +128,12 @@ export function kindFor(base, w, d, h) {
 }
 // Search by words: every word must start a word of the name.
 export function findKinds(q, base) {
+  ensure();
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), out = [];
   for (const [id, k] of Object.entries(KINDS)) { if (base && k.base !== base) continue; const name = k.label.toLowerCase(); if (words.every(w => name.split(/[\s-]+/).some(x => x.startsWith(w)) || name.includes(w))) out.push([id, k]); }
   return out.sort((a, b) => (b[1].plain - a[1].plain) || a[1].label.length - b[1].label.length);
 }
+// the commercial, medical, outdoor and other families are added the first time something searches or looks up a kind
+bind(KINDS, () => more(fam));
 export { KINDS };
+export { kindOf, kindCount, variantsOf, variantCount, variant, searchKinds, axesOf, buildId, groups, browse, namedCount, ensure } from './variants.js';
