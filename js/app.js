@@ -57,6 +57,7 @@ function sample() {
 const EX = ['More open space', 'More countertop space', 'More storage', 'Easier to walk through', 'A better place to work', 'Room for guests'];
 const CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 11l6-3.500v9L15 13"/></svg>';
 const details = () => `<details class="fix"><summary>Scanner details</summary>
+  <button class="btn quiet" data-do="guide" style="margin:4px 0 0 -8px">How to scan (tips for big rooms)</button>
   <p class="mute sm" style="margin:6px 0 10px">If scanning crashes or stalls, use a lighter setting. Light, the default on phones, works on smaller pictures. Lightest uses the smallest pictures and the least memory, and still measures the room the same way.</p>
   <div class="chips" role="group" aria-label="Scanner setting">${Object.entries(MODES).map(([k, v]) => `<button class="chip" data-mode="${k}" aria-pressed="${mode() === k}">${v}</button>`).join('')}</div>
   <label class="fld" style="margin-top:12px"><span>Your height (optional). It sets the scale when the room gives no clue, like a ceiling or door.</span><input class="in" id="myh" inputmode="text" autocomplete="off" placeholder="5 ft 10 in or 178 cm" value="${db.me ? `${Math.floor(db.me / 12)} ft ${Math.round(db.me % 12)} in` : ''}"></label>
@@ -71,12 +72,12 @@ function roomView() {
   const r = room();
   if (!r) {
     const s = sample(), px = Math.min(planPx(), 270);
-    return `<div class="hero"><h1>See your room a different way</h1><p class="mute">Turn the camera on, turn around once, turn it off. Roomshift measures the room, finds the furniture and works out better layouts.</p>${note()}<button class="power" data-do="on">${CAM}Camera on</button>${draw(s, s.items, { px, clear: metrics(s, s.items).clear })}
+    return `<div class="hero"><h1>See your room a different way</h1><p class="mute">Turn the camera on, turn around once, turn it off. Roomshift measures the room, finds the furniture and works out better layouts.</p>${note()}<button class="power" data-do="on">${CAM}Camera on</button><button class="btn quiet wide howto" data-do="guide">How to scan</button>${draw(s, s.items, { px, clear: metrics(s, s.items).clear })}
       <button class="btn quiet wide" data-do="sample">Look at a sample room</button>${details()}</div>`;
   }
   if (res) return resultView(r);
   return `<div class="head"><h1>${esc(r.name)}${ROOM[r.kind] && ROOM[r.kind].name !== r.name.replace(/ \d+$/, '') ? `<small class="kind">${esc(ROOM[r.kind].name)}</small>` : ''}</h1><button class="btn quiet" data-do="rooms">Rooms</button></div>
-    <button class="power" data-do="on">${CAM}Camera on</button>${note()}
+    <button class="power" data-do="on">${CAM}Camera on</button><button class="btn quiet wide howto" data-do="guide">How to scan</button>${note()}
     ${draw(r, r.items, { px: planPx(), edit: true, sel, clear: r.items.length ? metrics(r, r.items).clear : null })}
     <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span></p>
     ${r.items.length ? `<button class="btn main wide" data-do="auto">Find better layouts</button>` : ''}
@@ -266,14 +267,38 @@ function startEye() {
   };
   boot(cores); return e;
 }
+// The "How to scan" guide: plain words and two small drawings. `back` (optional) reopens the sheet it was opened from.
+const G_PHONE = `<svg viewBox="0 0 220 150" role="img" aria-label="A phone held upright. The bottom third of its screen shows floor and the line where the wall meets it."><rect x="62" y="6" width="96" height="138" rx="13" fill="#16283b"/><rect x="68" y="14" width="84" height="122" rx="6" fill="#dfe5e3"/><rect x="68" y="14" width="84" height="80" rx="6" fill="#f6f8f7"/><rect x="68" y="96" width="84" height="40" fill="#ecc27c" opacity=".55"/><path d="M68 96H152" stroke="#1b6fc2" stroke-width="2.5"/><path d="M110 40v50" stroke="#c3cdcc" stroke-width="2"/><text x="110" y="62" text-anchor="middle" font-size="9" fill="#526373">wall</text><text x="110" y="120" text-anchor="middle" font-size="9" font-weight="700" fill="#16283b">floor</text><path d="M8 96h50" stroke="#1b6fc2" stroke-width="1.5" stroke-dasharray="3 3"/><text x="8" y="88" font-size="9" fill="#0f4f90">floor line</text></svg>`;
+const G_LOOP = `<svg viewBox="0 0 220 150" role="img" aria-label="Top-down view of a big room. The walking path is a loop about a third of the way in from the walls, with a stop at each corner."><rect x="8" y="8" width="204" height="134" rx="2" fill="#f6f8f7" stroke="#16283b" stroke-width="5"/><rect x="60" y="48" width="100" height="54" rx="3" fill="#ecc27c" stroke="#8a6324" opacity=".8"/><text x="110" y="79" text-anchor="middle" font-size="9" fill="#16283b">furniture</text><rect x="46" y="36" width="128" height="78" rx="14" fill="none" stroke="#1b6fc2" stroke-width="2.500" stroke-dasharray="6 4"/><g fill="#1b6fc2"><circle cx="46" cy="75" r="4"/><circle cx="174" cy="75" r="4"/><circle cx="110" cy="36" r="4"/><circle cx="110" cy="114" r="4"/><circle cx="52" cy="42" r="4"/><circle cx="168" cy="42" r="4"/><circle cx="52" cy="108" r="4"/><circle cx="168" cy="108" r="4"/></g><path d="M96 114l8-4v8zM128 36l-8-4v8z" fill="#1b6fc2"/><path d="M30 75h-18M190 75h18M110 20V10M110 130v10" stroke="#526373" stroke-width="1.200" stroke-dasharray="2 2"/><text x="26" y="68" font-size="8" fill="#526373">face the wall</text></svg>`;
+const G_OFF = `<svg viewBox="0 0 220 110" role="img" aria-label="An L-shaped room. The path walks into the short wing and turns to face its walls."><path d="M8 8H212V60H120V102H8Z" fill="#f6f8f7" stroke="#16283b" stroke-width="5" stroke-linejoin="miter"/><path d="M30 30H190V44H98V80H30Z" fill="none" stroke="#1b6fc2" stroke-width="2.500" stroke-dasharray="6 4" stroke-linejoin="round"/><g fill="#1b6fc2"><circle cx="190" cy="37" r="4"/><circle cx="98" cy="80" r="4"/><circle cx="30" cy="80" r="4"/><circle cx="30" cy="30" r="4"/></g><text x="150" y="82" text-anchor="middle" font-size="9" fill="#526373">notch</text></svg>`;
+const sec = (t, body) => `<section class="gsec"><h3>${t}</h3>${body}</section>`;
+function guideSheet(back) {
+  open(`<div class="guide"><h2>How scanning works</h2>
+    <p class="lead">Turn the camera on, walk around the room once, turn it off. That is the whole job. The tips below just make it more accurate, most of all in big rooms.</p>
+    ${sec('What the app does', `<p>The camera sees the floor, walls, ceiling, doors, windows and furniture. It knows how high you hold the phone and how far it is tilted down, so it can measure how far away the line is where each wall meets the floor. It also follows how you move.</p>
+      <p>Nothing is shown as measured while you scan. When you tap <b>Camera off</b>, it fits the walls and the shape of the room (L-shapes and notches too), finds the furniture, and sorts out clutter on the floor. Then you can ask for better layouts.</p><p class="mute sm">Everything happens on your phone. No photos leave it.</p>`)}
+    ${sec('Before you start', `<ul><li>Enter your height once. It sets how high the phone is held and makes a big difference to accuracy. Find it under Scanner details.</li><li>Turn the lights on and open the curtains.</li><li>Clear the doorway so you can walk through.</li><li>Do not tidy up. Clutter is fine. The app picks out things on the floor and keeps them apart from furniture.</li></ul>`)}
+    ${sec('How to hold the phone', `${G_PHONE}<ul><li>Hold it <b>upright</b> (portrait) at chest height. Keep it at that same height the whole time.</li><li>Tilt it down so the <b>bottom third of the screen shows floor</b> and you can see the line where the walls meet the floor.</li><li>Do not point it at the ceiling. The app will ask you to tilt up at the end, only if it needs to.</li><li>Move slowly and smoothly. Turn your whole body instead of swinging your arm.</li></ul>`)}
+    ${sec('Normal rooms', `<p>Stand near the middle, or in the doorway. Turn slowly in one full circle. Pause for a moment facing each wall and each corner. Then tap <b>Camera off</b>.</p>`)}
+    ${sec('Big rooms', `<p>For rooms over about 25 ft, open plans, lobbies and garages, walk instead of turning on the spot.</p>${G_LOOP}<ul><li>Walk a loop about <b>a third of the way in from the walls</b>. Every wall should be no more than 15 to 20 ft away when you face it.</li><li>Face each wall straight on for about a second.</li><li>Get close enough to see the floor line of far walls.</li><li>Cover every corner, alcove and L-shaped part. Walk into it.</li><li>Go a little slower than in a small room.</li><li>Finish where you started if you can. A full loop usually takes 1 to 2 minutes.</li></ul>`)}
+    ${sec('Odd shapes', `${G_OFF}<p>Walk into each wing or notch and turn to face its walls. Do not scan it from the doorway.</p>`)}
+    ${sec('What hurts accuracy', `<ul><li>Holding the phone at changing heights.</li><li>Tilting up so no floor shows.</li><li>Mirrors and glass walls.</li><li>Very dark rooms.</li><li>Walls fully hidden by furniture. The app guesses those, and tells you when it did.</li><li>People walking through.</li></ul>`)}
+    ${sec('Checking the result', `<ul><li>Measure one wall with a tape and compare it with the plan. If it is off, use <b>Room size</b> under Correct something. The app learns from that.</li><li>If the app says walls were guessed, scan again and face those walls.</li><li>Under <b>Correct something</b>, drag a piece, door or window to move it. Tap a piece to rename it, change what it is, resize it, turn it or delete it. Tap a cut-out corner to change or delete it.</li><li>Hatched patches on the plan are clutter on the floor, not furniture. They are not moved by layouts.</li></ul>`)}
+    ${sec('What the hints mean', `<dl><dt>Turn around slowly. Walking is fine.</dt><dd>All good. Keep going.</dd><dt>Slow down a little.</dt><dd>You are moving too fast to track. Slow your turn or your walk.</dd><dt>Tilt the phone further down until some floor shows.</dt><dd>The camera sees no floor, so it cannot measure. Aim lower.</dd><dt>Tilt down so some floor shows.</dt><dd>Same thing, a little less urgent.</dd><dt>Too close to see the floor. Step back from the wall a little.</dt><dd>You are so near a wall that the floor line is below the screen. Back up a step.</dd><dt>Furniture hides the wall here. Tilt up until the ceiling shows.</dt><dd>The floor line is blocked, so the app measures from the top of the wall instead.</dd><dt>Almost done. Tilt up until you see the ceiling.</dt><dd>A ceiling or door top helps pin down the scale. Do it once, then finish.</dd><dt>Whole room seen. Turn the camera off.</dt><dd>The ring is full. Tap it.</dd></dl>`)}
+    <div class="row gend">${back ? '<button class="btn main" type="button" id="gback">Back</button>' : '<button class="btn main" type="button" id="gback">Got it</button>'}</div></div>`);
+  $('#gback', sheet).onclick = () => back ? back() : sheet.close();
+}
 // Once, before the first scan: the person's height is the best clue to scale. Starting from the sheet's own button
 // keeps the tap that iOS needs for the motion and camera permissions.
 function heightSheet() {
-  open(`<h2>Before your first scan</h2><p class="mute sm">How tall are you? The app uses it to get sizes right when a room has no other clue. You can skip this, or change it later under Scanner details.</p>
+  open(`<h2>Before your first scan</h2><p class="mute sm">How tall are you? The app uses it to get sizes right. You can skip this, or change it later under Scanner details.</p>
     <label class="fld"><span>Your height</span><input class="in" id="h1" autocomplete="off" placeholder="5 ft 10 in or 178 cm"></label>
+    <ul class="quick"><li>Hold the phone upright at chest height, with floor in the bottom third of the screen.</li><li>Turn slowly. In a big room, walk a loop a third of the way in from the walls.</li><li>Tap Camera off when the ring is full.</li></ul>
+    <button class="btn quiet wide" type="button" id="hguide">Read the full how-to</button>
     <div class="row"><button class="btn main" type="button" id="hgo">Start scanning</button><button class="btn quiet" type="button" id="hskip">Skip</button></div>`);
   const go = keep => { if (keep) { const h = readHeight($('#h1', sheet).value); if (h > 48 && h < 90) { db.me = Math.round(h); log(`height set to ${db.me} in`); } } db.askedH = 1; save(); sheet.close(); notice = ''; render(); cameraOn(); };
   $('#hgo', sheet).onclick = () => go(true); $('#hskip', sheet).onclick = () => go(false);
+  $('#hguide', sheet).onclick = () => { const v = $('#h1', sheet).value; guideSheet(() => { heightSheet(); $('#h1', sheet).value = v; }); };
 }
 function cameraOn() {
   mark('starting'); log(`camera on (${mode()})`);
@@ -466,7 +491,7 @@ function render() {
   $$('#tabs button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
 const act = {
-  on: () => { if (!db.me && !db.askedH && !db.rooms.some(r => r.scan)) return heightSheet(); notice = ''; render(); cameraOn(); }, auto: () => { ask = askErr = notice = ''; go(autoPlan(room())); }, sample: () => { const s = sample(); db.rooms.push(s); db.cur = s.id; save(); render(); scrollTo(0, 0); },
+  guide: () => guideSheet(), on: () => { if (!db.me && !db.askedH && !db.rooms.some(r => r.scan)) return heightSheet(); notice = ''; render(); cameraOn(); }, auto: () => { ask = askErr = notice = ''; go(autoPlan(room())); }, sample: () => { const s = sample(); db.rooms.push(s); db.cur = s.id; save(); render(); scrollTo(0, 0); },
   blank: () => { const r = newRoom(); db.rooms.push(r); db.cur = r.id; ask = askErr = ''; save(); render(); sizeSheet(); },
   rooms: roomsSheet, add: addSheet, kind: kindSheet, dshuffle: () => { decorSeed++; render(); }, dstyle: () => {}, size: sizeSheet, back: () => { run++; res = null; notice = askErr = ''; render(); scrollTo(0, 0); }, retry: () => go(res.plan),
   use: () => { const o = res.options[res.i]; res = null; undoable('Plan updated to the new layout', r => { r.items = o.items.map(({ added, ...i }) => i); }); scrollTo(0, 0); },

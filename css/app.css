@@ -105,3 +105,11 @@ h1 .kind{display:block;font-size:.85rem;font-weight:600;color:var(--mute);letter
 .advice{list-style:none;padding:0;margin:10px 0 18px;display:grid;gap:10px}
 .advice li{display:grid;gap:3px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:10px}
 .advice .t{font-weight:700}.advice .n{font-family:var(--fc);font-size:1.15rem;color:var(--tape);font-weight:700}.advice .w{color:var(--mute);font-size:.9rem;line-height:1.45}
+
+/* how-to guide */
+.howto{margin:-8px 0 8px;min-height:44px}
+.guide h3{font-size:1.05rem;margin:0 0 6px}.gsec{padding:14px 0;border-top:1px solid var(--line)}.guide .lead{font-size:1.02rem;margin-bottom:12px}
+.guide p{margin:0 0 8px}.guide ul{padding-left:20px;margin:6px 0 0}.guide li{margin-bottom:6px}
+.guide svg{display:block;width:100%;max-width:300px;margin:8px auto 10px;font-family:var(--fc)}
+.guide dl{margin:0}.guide dt{font-weight:700;margin-top:10px}.guide dd{margin:2px 0 0;color:var(--mute);font-size:.94rem}
+.gend{margin-top:8px}.quick{padding-left:20px;margin:0 0 12px;font-size:.94rem}.quick li{margin-bottom:5px}
