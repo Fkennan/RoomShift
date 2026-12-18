@@ -3,7 +3,9 @@
 // An item's r is the wall its back faces. room.cuts lists rectangles taken out of the room's corners (L-shaped rooms, alcoves).
 export const cutsOf = room => room.cuts || [];
 import { cat, make, CATALOG } from './catalog.js';
-export const G = 6;
+// Size of one cell of the floor grid, in inches: 6 for ordinary rooms, coarser in big ones so layouts stay quick.
+export let G = 6;
+const cellFor = room => Math.max(6, Math.ceil(Math.max(room.W, room.L) / 80));
 const clamp = (v, a, b) => b < a ? (a + b) / 2 : Math.max(a, Math.min(b, v));
 const FRONT = [[0, 1], [-1, 0], [0, -1], [1, 0]];
 export function rect(it) {
@@ -51,6 +53,7 @@ const tucks = (a, b) => TUCK[a.type]?.includes(b.type) ? a : TUCK[b.type]?.inclu
 export const tucked = (it, items) => items.some(o => o !== it && tucks(it, o) === it && inter(rect(it), rect(o)) > 0);
 
 function grid(room, items) {
+  G = cellFor(room);
   const nx = Math.max(1, Math.floor(room.W / G)), ny = Math.max(1, Math.floor(room.L / G)), occ = new Uint8Array(nx * ny);
   const paint = (r, v) => {
     // a cell counts as covered when any real part of it is covered
@@ -84,7 +87,7 @@ function walk(room, { nx, ny, occ }, b) {
   const S = new Int32Array((nx + 1) * (ny + 1)), k = nx + 1;
   for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) S[(y + 1) * k + x + 1] = (occ[y * nx + x] & 5 ? 1 : 0) + S[y * k + x + 1] + S[(y + 1) * k + x] - S[y * k + x];
   const fits = (x, y) => x >= 0 && y >= 0 && x + b <= nx && y + b <= ny && !(S[(y + b) * k + x + b] - S[y * k + x + b] - S[(y + b) * k + x] + S[y * k + x]);
-  const seen = new Uint8Array(nx * ny), out = new Uint8Array(nx * ny), q = [];
+  const seen = new Uint8Array(nx * ny), out = new Uint8Array(nx * ny), q = [], D = new Int32Array((nx + 1) * (ny + 1));
   const push = (x, y) => { if (fits(x, y) && !seen[y * nx + x]) { seen[y * nx + x] = 1; q.push(x, y); } };
   for (const d of room.doors) {
     const z = zone(room, d, 12);
@@ -93,9 +96,11 @@ function walk(room, { nx, ny, occ }, b) {
   if (!room.doors.length) for (let y = 0; y < ny && !q.length; y++) for (let x = 0; x < nx && !q.length; x++) push(x, y);
   for (let i = 0; i < q.length; i += 2) {
     const x = q[i], y = q[i + 1];
-    for (let j = 0; j < b; j++) for (let l = 0; l < b; l++) out[(y + j) * nx + x + l] = 1;
+    D[y * k + x]++; D[y * k + x + b]--; D[(y + b) * k + x]--; D[(y + b) * k + x + b]++;
     push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1);
   }
+  // each reached spot covers a b x b block: stamped with a difference grid, then summed, so big rooms stay quick
+  for (let y = 0; y < ny; y++) { let r = 0; for (let x = 0; x < nx; x++) { r += D[y * k + x]; if (y) D[y * k + x] = D[(y - 1) * k + x] + r; else D[y * k + x] = r; out[y * nx + x] = D[y * k + x] > 0 ? 1 : 0; } }
   let n = 0; for (const v of out) n += v;
   return { out, n };
 }
@@ -163,7 +168,7 @@ const PAIR = { nightstand: ['bed'], chair: ['desk', 'dining'], coffee: ['couch']
 
 function context(room, items) {
   const g = grid(room, items); let free = 0; for (const v of g.occ) if (!(v & 5)) free++;
-  let w3; return { room, items, g, free, A: room.W * room.L - cutsOf(room).reduce((s, c) => s + area(c), 0), big: biggest(g), walk2: walk(room, g, 4), walk3: () => w3 ||= walk(room, g, 6) };
+  let w3; return { room, items, g, free, A: room.W * room.L - cutsOf(room).reduce((s, c) => s + area(c), 0), big: biggest(g), walk2: walk(room, g, Math.round(24 / G)), walk3: () => w3 ||= walk(room, g, Math.round(36 / G)) };
 }
 // Lower is better. hard = things that would make the layout unusable.
 export function cost(room, items, plan, orig) {
