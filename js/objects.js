@@ -4,9 +4,9 @@
 // and a piece whose back cannot be seen is grown back to the wall behind it or to the usual depth for its kind.
 // Anything the model does not know becomes an "Other piece" of the measured size; low things lying on the floor
 // (clothes, bags, toys, boxes) become clutter patches instead of furniture.
-import { OBJ, UNKNOWN, GROUPS, CLUTTER_NAME } from './classes.js';
+import { OBJ, UNKNOWN, GROUPS, CLUTTER_NAME, clutterScore } from './classes.js';
 import { CATALOG, make, cat } from './catalog.js';
-import { keepIn } from './engine.js';
+import { keepIn, rect } from './engine.js';
 import { kindFor } from './furniture.js';
 
 const G = 3, NG = GROUPS.length, GI = Object.fromEntries(GROUPS.map((g, i) => [g, i])), RAD = Math.PI / 180, OTHER = GI.other, CLUT = GI.clutter;
@@ -51,7 +51,7 @@ export class Things {
     });
     // occupied: hit by things more than the floor there was seen clear
     const grp = new Int8Array(N).fill(-1);
-    for (let i = 0; i < N; i++) if (occ[i] >= 1 && occ[i] > .6 * free[i]) { let b = 0; for (let g = 1; g < NG; g++) if (vote[i * NG + g] > vote[i * NG + b]) b = g; grp[i] = b; }
+    for (let i = 0; i < N; i++) if (occ[i] >= 1 && occ[i] > .8 * free[i]) { let b = 0; for (let g = 1; g < NG; g++) if (vote[i * NG + g] > vote[i * NG + b]) b = g; grp[i] = b; }
     // pieces: touching occupied cells of the same kind (clutter may have small gaps)
     const comp = new Int32Array(N).fill(-1), parts = [];
     for (let i = 0; i < N; i++) {
@@ -64,7 +64,7 @@ export class Things {
     for (const p of parts) {
       let wt = 0; const gw = new Float32Array(NG), kinds = new Map(); for (const i of p.cells) for (let g = 0; g < NG; g++) { gw[g] += vote[i * NG + g]; wt += vote[i * NG + g]; }
         if (wt < need || p.obs.length < 3 || new Set(p.obs.map(b => b.fr)).size < (full ? 3 : 2)) continue; let main = 0; for (let g = 1; g < NG; g++) if (gw[g] > gw[main]) main = g; if (main === OTHER) { let b = -1; for (let g = 0; g < NG; g++) if (g !== OTHER && (b < 0 || gw[g] > gw[b])) b = g; if (gw[b] > .3 * wt) main = b; }
-      for (const b of p.obs) if (b.gr === main || main === OTHER) kinds.set(b.o.k, (kinds.get(b.o.k) || 0) + 1); const k0 = [...kinds].sort((a, b) => b[1] - a[1])[0]?.[0], I = k0 !== undefined ? info(k0) : UNKNOWN;
+      for (const b of p.obs) if (b.gr === main || main === OTHER) kinds.set(b.o.k, (kinds.get(b.o.k) || 0) + 1); const k0 = [...kinds].sort((a, b) => b[1] - a[1])[0]?.[0]; let I = k0 !== undefined ? info(k0) : UNKNOWN;
       const xs = p.cells.map(i => (i % nx) * G), ys = p.cells.map(i => Math.floor(i / nx) * G), cut = (a, q) => { const s2 = [...a].sort((u, v) => u - v); return s2[Math.min(s2.length - 1, Math.max(0, Math.round(q * (s2.length - 1))))]; };
       const tr = p.cells.length > 14 ? .04 : 0; let x0 = cut(xs, tr), x1 = cut(xs, 1 - tr) + G, y0 = cut(ys, tr), y1 = cut(ys, 1 - tr) + G;
       let vx = 0, vy = 0; for (const b of p.obs) { vx += PX(b.fr.pos[0] + b.vx, b.fr.pos[1] + b.vy) - PX(...b.fr.pos); vy += PY(b.fr.pos[0] + b.vx, b.fr.pos[1] + b.vy) - PY(...b.fr.pos); }
@@ -93,11 +93,12 @@ export class Things {
         if (o.eT > 2 * RAD && o.g) { hs.push(1 + o.g * Math.tan(o.eT)); continue; }
         if (o.eT < -2 * RAD) { const t = exit(b, PX, PY, x0, y0, x1, y1); if (t > b.near) hf.push(1 + t * Math.tan(o.eT)); }
       }
-      const hAll = hs.concat(hf); let h = hAll.length >= 2 ? med(hAll) * k : I.h; h = Math.round(Math.max(I.h * .45, Math.min(I.h * 1.8, Math.max(3, Math.min(96, h)))));
-      if (low || (I === UNKNOWN && h < 16) || (I.type === 'box' && h < 20)) {
-        if (wt < (full ? 3 : 2.5) || p.cells.length < 3) continue; clutter.push({ kind: I.type === 'other' ? 'other' : I.type, x0, y0, x1, y1, area: p.cells.length * G * G, h }); continue;
-      }
-      const t = typeOf(I, k0, x1 - x0, y1 - y0, h, main); if (!t) continue;
+      const hAll = hs.concat(hf), hRaw = hAll.length >= 2 ? Math.max(2, Math.min(96, med(hAll) * k)) : null; let h = hRaw ?? I.h; h = Math.round(Math.max(I.h * .45, Math.min(I.h * 1.8, Math.max(3, Math.min(96, h)))));
+      // clutter or furniture: the label counts, but so do height, size, shape and distance from the walls
+      const bw = x1 - x0, bd = y1 - y0, cs = clutterScore({ group: GROUPS[main], frac: gw[CLUT] / wt, h: hRaw, big: Math.max(bw, bd), sm: Math.min(bw, bd), fill: Math.min(1, p.cells.length * G * G / Math.max(1, bw * bd)), gap: Math.min(y0, W - x1, L - y1, x0), k0 });
+      if (cs > 0 && (wt >= (full ? 3 : 2.5) && p.cells.length >= 3)) { if (Math.min(bw, bd) >= 5) clutter.push({ kind: I.type, x0, y0, x1, y1, area: p.cells.length * G * G, h: Math.round(Math.max(2, Math.min(hRaw ?? 6, 30))) }); continue; }
+      if (cs > 0) continue; if (low) { I = UNKNOWN; h = Math.round(Math.max(8, hRaw ?? 24)); }
+      const t = typeOf(I, k0, x1 - x0, y1 - y0, h, low ? OTHER : main); if (!t) continue;
       // which way it faces: back to the nearest wall when one is close, otherwise away from where it was seen from
       const gaps = [y0, W - x1, L - y1, x0], wall = gaps.indexOf(Math.min(...gaps)), r = gaps[wall] < 14 ? wall : backDir, w = r % 2 ? y1 - y0 : x1 - x0, dd = r % 2 ? x1 - x0 : y1 - y0;
       const kind = kindFor(t, x1 - x0, y1 - y0, h), it = make(kind || t, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: Math.round(Math.max(8, w)), d: Math.round(Math.max(6, dd)), h, r });
@@ -113,7 +114,7 @@ export class Things {
         if (groupOf(K.type) === 'sofa') K.type = Math.max(w, d) > 50 ? 'couch' : 'armchair'; items.splice(items.indexOf(K === A ? B : A), 1); again = true;
       } } }
     for (const it of items) { const o = this.prev.find(q => q.type === it.type && Math.hypot(q.x - it.x, q.y - it.y) < 30); if (o) { it.id = o.id; this.prev = this.prev.filter(q => q !== o); } }
-    this.items = items.sort((a, b) => b.n - a.n).slice(0, full ? 24 : 16); this.prev = this.items.map(i => ({ id: i.id, type: i.type, x: i.x, y: i.y })); this.clutter = merge(clutter);
+    this.items = items.sort((a, b) => b.n - a.n).slice(0, full ? 24 : 16); this.prev = this.items.map(i => ({ id: i.id, type: i.type, x: i.x, y: i.y })); this.clutter = merge(clutter).filter(q => !this.items.some(i => { const r = rect(i), cx = (q.x0 + q.x1) / 2, cy = (q.y0 + q.y1) / 2; return cx > r.x0 - 2 && cx < r.x1 + 2 && cy > r.y0 - 2 && cy < r.y1 + 2; })); // bedding on a bed, clothes on a chair: not floor clutter
     this.hts = this.items.filter(i => HEIGHT[i.type]).flatMap(i => { const [inch, sd] = HEIGHT[i.type], v = i.hs && inch > 50 ? i.hs : i.atWall && i.hf && ['counter', 'sink', 'stove', 'dishwasher'].includes(i.type) ? i.hf : 0; return v ? [[v, inch, sd]] : []; });
   }
   heights() { return this.hts; }

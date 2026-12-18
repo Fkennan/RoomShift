@@ -1,5 +1,6 @@
 import { CATALOG, make, cat, uid } from './catalog.js';
-import { KINDS, findKinds } from './furniture.js';
+import { KINDS, findKinds, kindFor } from './furniture.js';
+import { CLUTTER_NAME } from './classes.js';
 import { ROOM, ROOM_TYPES, guessRoom, findRooms } from './rooms.js';
 import { advice, stylesFor, STYLES, feetInches } from './decor.js';
 import { layouts, metrics, settle, keepIn, cost, rect } from './engine.js';
@@ -78,7 +79,8 @@ function roomView() {
   return `<div class="head"><h1>${esc(r.name)}${ROOM[r.kind] && ROOM[r.kind].name !== r.name.replace(/ \d+$/, '') ? `<small class="kind">${esc(ROOM[r.kind].name)}</small>` : ''}</h1><button class="btn quiet" data-do="rooms">Rooms</button></div>
     <button class="power" data-do="on">${CAM}Camera on</button>${note()}
     ${draw(r, r.items, { px: planPx(), edit: true, sel, clear: r.items.length ? metrics(r, r.items).clear : null })}
-    <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span></p>
+    <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span>${(r.clutter || []).length ? '<span><i class="c"></i>Clutter</span>' : ''}</p>
+    ${clutterBlock(r)}
     ${r.items.length ? `<button class="btn main wide" data-do="auto">Find better layouts</button>` : ''}
     <details class="fix"><summary>Correct something</summary><p class="mute sm">Drag a piece, door or window to move it. Tap it to change its size or delete it.</p><div class="row"><button class="btn" data-do="add">Add piece</button><button class="btn" data-do="size">Room size</button><button class="btn" data-do="kind">Room type</button></div></details>
     ${details()}
@@ -111,7 +113,7 @@ function resultView(r) {
     <div class="row" style="margin-bottom:18px"><button class="btn" data-do="retry">Search again</button><button class="btn main" data-do="use">Use this layout</button></div>
     <table class="nums"><thead><tr><th><span class="vh">Measure</span></th><th>Now</th><th>New</th></tr></thead><tbody>${rowsFor(res.plan).map(k => { const [n, f, v] = ROWS[k], up = v(o.metrics) > v(res.before) * 1.02; return `<tr><td>${n}</td><td>${f(res.before)}</td><td class="${up ? 'up' : ''}">${f(o.metrics)}</td></tr>`; }).join('')}</tbody></table>
     <h2>What to move</h2><ul class="moves">${o.moves.map(m => `<li><label><input type="checkbox"><span>${m.verb} ${/^(Add)$/.test(m.verb) ? '' : 'the '}${esc(m.verb === 'Add' ? m.name : m.name.toLowerCase().replace(/\btv\b/, 'TV'))}${m.text ? `<small>${esc(m.text[0].toUpperCase() + m.text.slice(1))}</small>` : ''}</span></label></li>`).join('')}</ul>
-    ${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
+    ${clutterBlock(r, true)}${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
 ${askBox('Want something else?')}`;
 }
 async function go(plan) {
@@ -137,14 +139,14 @@ function submit(text) {
 let drag = null;
 const toPlan = (svg, e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
 view.addEventListener('pointerdown', e => {
-  const svg = e.target.closest?.('svg.edit'), g = e.target.closest?.('.it,.op,.cut'); if (!svg || !g || (e.button ?? 0) > 0) return;
+  const svg = e.target.closest?.('svg.edit'), g = e.target.closest?.('.it,.op,.cut,.cl'); if (!svg || !g || (e.button ?? 0) > 0) return;
   const r = room(), p = toPlan(svg, e), it = r.items.find(i => i.id === g.dataset.id);
   drag = { svg, g, it, p, x: e.clientX, y: e.clientY, id: e.pointerId, moved: false, before: JSON.stringify(r) }; if (it) { drag.ox = it.x - p.x; drag.oy = it.y - p.y; }
   g.setPointerCapture?.(e.pointerId);
 });
 view.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return; if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
-  if (drag.g.dataset.cut) return; drag.moved = true; const r = room(), p = toPlan(drag.svg, e), it = drag.it;
+  if (drag.g.dataset.cut || drag.g.dataset.cl !== undefined) return; drag.moved = true; const r = room(), p = toPlan(drag.svg, e), it = drag.it;
   if (it) {
     it.x = p.x + drag.ox; it.y = p.y + drag.oy; keepIn(r, it);
     const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; // stick to walls
@@ -161,11 +163,11 @@ const endDrag = e => {
   if (e.type === 'pointercancel') { const i = db.rooms.findIndex(x => x.id === room().id); db.rooms[i] = JSON.parse(d.before); return render(); }
   if (d.moved) { save(); return render(); } openPart(d.g);
 };
-function openPart(g) { if (g.dataset.id) itemSheet(g.dataset.id); else if (g.dataset.cut) cutSheet(+g.dataset.cut); else openingSheet(...g.dataset.op.split(':')); }
+function openPart(g) { if (g.dataset.cl !== undefined) clutterSheet(+g.dataset.cl); else if (g.dataset.id) itemSheet(g.dataset.id); else if (g.dataset.cut) cutSheet(+g.dataset.cut); else openingSheet(...g.dataset.op.split(':')); }
 view.addEventListener('pointerup', endDrag); view.addEventListener('pointercancel', endDrag);
 view.addEventListener('touchmove', e => { if (drag) e.preventDefault(); }, { passive: false });
 view.addEventListener('keydown', e => {
-  const g = e.target.closest?.('.edit .it,.edit .op,.edit .cut'); if (!g) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return openPart(g); }
+  const g = e.target.closest?.('.edit .it,.edit .op,.edit .cut,.edit .cl'); if (!g) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return openPart(g); }
   const v = { ArrowLeft: [-3, 0], ArrowRight: [3, 0], ArrowUp: [0, -3], ArrowDown: [0, 3] }[e.key], it = room().items.find(i => i.id === g.dataset.id);
   if (v && it) { e.preventDefault(); it.x += v[0]; it.y += v[1]; keepIn(room(), it); save(); render(); $(`.it[data-id="${it.id}"]`)?.focus(); }
 });
@@ -181,7 +183,7 @@ function itemSheet(id) {
     <label class="fld"><span>What it is</span><input class="in" name="q" type="search" autocomplete="off" placeholder="${esc(cat(it).label)}" aria-describedby="kinds"></label></div><div class="list kinds" id="kinds" role="listbox" aria-label="Kinds of furniture"></div><input type="hidden" name="type" value="${esc(it.kind || it.type)}">
     <div class="tri">${numIn('w', 'Width (in)', it.w)}${numIn('d', 'Depth (in)', it.d)}${numIn('h', 'Height (in)', it.h)}</div>
     <label class="sw"><input type="checkbox" name="locked" ${it.locked ? 'checked' : ''}><span>Stays put <span class="mute">(layouts will not move it)</span></span></label>
-    <div class="row"><button class="btn" type="button" data-turn>Turn</button><button class="btn main" value="ok">Done</button></div><button class="btn danger wide" type="button" data-del>Delete ${esc(it.name.toLowerCase())}</button></form>`, () => { sel = null; save(); render(); });
+    <div class="row"><button class="btn" type="button" data-turn>Turn</button><button class="btn main" value="ok">Done</button></div><button class="btn wide" type="button" data-clut>Not furniture: it is clutter</button><button class="btn danger wide" type="button" data-del>Delete ${esc(it.name.toLowerCase())}</button></form>`, () => { sel = null; save(); render(); });
   const f = $('form', sheet);
   const pick = id => { const k = KINDS[id], c = k ? { ...CATALOG[k.base], ...k } : CATALOG[id]; if (f.name.value.startsWith(cat(it).label) || !f.name.value.trim()) f.name.value = c.label; f.type.value = id; f.w.value = c.w; f.d.value = c.d; f.h.value = c.h; f.locked.checked = !!c.fixed; f.q.value = ''; f.q.placeholder = c.label; list(); apply(); };
   const list = () => { const q = f.q.value.trim(), m = q ? findKinds(q).slice(0, 40) : findKinds('', it.type).filter(([, k]) => k.plain).slice(0, 24); $('#kinds', sheet).innerHTML = m.map(([id, k]) => `<button type="button" class="chip" role="option" data-kind="${id}" aria-selected="${id === it.kind}">${esc(k.label)}</button>`).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa or desk.</p>'; };
@@ -189,7 +191,26 @@ function itemSheet(id) {
   const apply = () => { const id = f.type.value, k = KINDS[id]; it.type = k ? k.base : id; if (k) it.kind = id; else delete it.kind; it.name = f.name.value.trim() || cat(it).label; const back = backWall(r, it); it.w = num(f.w.value, 4, 240, it.w); it.d = num(f.d.value, 4, 240, it.d); it.h = num(f.h.value, 1, 120, it.h); it.locked = f.locked.checked; if (back) toWall(r, it); keepIn(r, it); };
   f.addEventListener('change', apply); f.onsubmit = apply;
   $('[data-turn]', sheet).onclick = () => { apply(); const b = backWall(r, it); it.r = (it.r + 1) % 4; if (b) toWall(r, it); keepIn(r, it); save(); render(); };
+  $('[data-clut]', sheet).onclick = () => { apply(); sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} moved to the clutter list`, r => { r.clutter = [...(r.clutter || []), clutterOf(it)]; r.items = r.items.filter(i => i.id !== id); floorTally(r); }); };
   $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} deleted`, r => { r.items = r.items.filter(i => i.id !== id); }); };
+}
+// Clutter on the floor is listed apart from furniture. A wrong call either way is fixed by a tap, and stored in the room.
+const clutterOf = it => { const q = rect(it), a = Math.round((q.x1 - q.x0) * (q.y1 - q.y0)); return { kind: 'other', name: CLUTTER_NAME.other, x0: q.x0, y0: q.y0, x1: q.x1, y1: q.y1, area: a, h: it.h, user: true }; };
+const furnitureOf = q => { const w = Math.max(8, Math.round(q.x1 - q.x0)), d = Math.max(6, Math.round(q.y1 - q.y0)), h = Math.max(q.h || 0, 18), k = kindFor('other', w, d, h), it = make(k || 'other', { x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, w, d, h, r: 0 }); it.name = cat(it).label; it.user = true; return it; };
+function floorTally(r) { for (const k of Object.keys(r.small || {})) if (k.startsWith('floor ')) delete r.small[k]; r.small ||= {}; for (const q of r.clutter || []) { const s = r.small['floor ' + q.name] ||= { label: q.name, group: 'floor', area: 0, n: 0 }; s.n++; s.area += ((q.x1 - q.x0) * (q.y1 - q.y0)) / 144; } }
+const patchSq = q => (q.x1 - q.x0) * (q.y1 - q.y0) / 144;
+function clutterBlock(r, after) {
+  const c = r.clutter || []; if (!c.length) return '';
+  const tot = c.reduce((n, q) => n + patchSq(q), 0), sq = v => v < 10 ? v.toFixed(1) : Math.round(v);
+  return `<h2>Clutter on the floor</h2><p class="mute sm">${c.length} ${c.length > 1 ? 'piles' : 'pile'}, about ${sq(tot)} sq ft of floor. ${after ? 'These are not part of the layout: clear them first.' : 'Not furniture, so layouts leave them out. Tap one to change it if it is wrong.'}</p>
+    <ul class="clist">${c.map((q, i) => `<li><button data-cl="${i}"><span>${esc(q.name || 'things')}${q.user ? ' <small>(set by you)</small>' : ''}</span><small>${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in${q.h ? `, about ${Math.round(q.h)} in high` : ''}, ${sq(patchSq(q))} sq ft</small></button></li>`).join('')}</ul>`;
+}
+function clutterSheet(i) {
+  const r = room(), q = r.clutter[i]; if (!q) return;
+  open(`<form method="dialog"><h2>${esc(q.name || 'Clutter')}</h2><p class="mute sm" style="margin-bottom:14px">${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in on the floor, about ${Math.round(patchSq(q) * 10) / 10} sq ft. The scan took it for things lying on the floor, not for furniture.</p>
+    <button class="btn main wide" type="button" data-furn>This is furniture</button><button class="btn danger wide" type="button" data-del>Not there. Remove it</button><button class="btn wide" value="ok">Done</button></form>`);
+  $('[data-furn]', sheet).onclick = () => { sheet.close(); undoable('Moved to the furniture', r => { const it = furnitureOf(r.clutter[i]); r.clutter.splice(i, 1); r.items.push(it); keepIn(r, it); floorTally(r); }); };
+  $('[data-del]', sheet).onclick = () => { sheet.close(); undoable('Clutter removed', r => { r.clutter.splice(i, 1); floorTally(r); }); };
 }
 const backWall = (r, it) => { const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; return [it.y - hd, r.W - it.x - hw, r.L - it.y - hd, it.x - hw][it.r] < 2; };
 function toWall(r, it) { if (it.r === 0) it.y = it.d / 2; if (it.r === 1) it.x = r.W - it.d / 2; if (it.r === 2) it.y = r.L - it.d / 2; if (it.r === 3) it.x = it.d / 2; }
@@ -478,6 +499,7 @@ view.addEventListener('submit', e => { e.preventDefault(); submit($('#q').value)
 view.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.do) act[d.do]?.();
+  else if (d.cl !== undefined) clutterSheet(+d.cl);
   else if (d.ex) { const q = $('#q'); ask = q.value.trim() ? q.value.trim().replace(/[,.]?$/, ', ') + d.ex.toLowerCase() : d.ex; q.value = ask; }
   else if (d.drop) { const p = res.plan, c = chips(p)[d.drop]; if (c.key === 'goals') delete p.goals[c.val]; else if (c.key === 'lockAll') p.lockAll = false; else p[c.key] = p[c.key].filter(v => v !== c.val); if (Object.keys(p.goals).length || p.remove.length || p.add.length || p.near.length) go(p); else act.back(); }
   else if (d.opt) { res.i = +d.opt; $$('.opt').forEach((x, i) => x.setAttribute('aria-pressed', i === res.i)); const y = scrollY; const svg = $('#stagep svg').cloneNode(true); res.show = 'after'; render(); $('#stagep').replaceChildren(svg); svg.getBoundingClientRect(); show('after'); scrollTo(0, y); $$('.opt')[res.i].focus({ preventScroll: true }); }

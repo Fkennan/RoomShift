@@ -25,3 +25,16 @@ for (const k in OBJ) if (OBJ[k].group === 'skip') CODE[k] = C.skip;
 export const GROUPS = ['bed', 'storage', 'table', 'counter', 'seat', 'sofa', 'appliance', 'bath', 'tv', 'fixed', 'plant', 'lamp', 'small', 'other', 'clutter'];
 export const UNKNOWN = O('other', 'other', 30);
 export const CLUTTER_NAME = { clothes: 'clothes', bag: 'bags', toys: 'toys', blanket: 'bedding', towel: 'towels', books: 'books', bottle: 'bottles', cushion: 'cushions', basket: 'baskets', food: 'dishes and food', box: 'boxes', other: 'loose things' };
+// Is this piece clutter lying on the floor, or furniture? A score: above 0 means clutter.
+// Evidence beyond the label, because the model calls piles of stuff "box", "bag", "blanket" or nothing at all:
+// clutter is low (mostly under 14 in), small, irregular, and out in the room; furniture is tall, big, square and against a wall.
+export function clutterScore({ group, frac, h, big, sm, fill, gap, k0 }) {
+  let s = group === 'clutter' ? 2 : group === 'other' ? 0 : group === 'small' ? -3.2 : -2.5;
+  if (group !== 'clutter') s += 2 * frac;
+  if (h != null) s += h <= 6 ? 1.5 : h <= 10 ? 1.2 : h <= 14 ? .8 : h <= 18 ? .1 : h <= 24 ? -.9 : h <= 32 ? -2 : -3.2;
+  s += big <= 24 ? 1 : big <= 40 ? .5 : big <= 54 ? -.2 : big <= 70 ? -1.2 : -2.6; if (sm >= 34) s -= 1;
+  s += fill < .6 ? .8 : fill < .8 ? .3 : fill > .92 && big > 30 ? -.5 : 0;
+  if (gap < 3 && big > 36) s -= .8;
+  if (k0 === 41 && big >= 28 && (h == null || h >= 14)) s -= 1.5;
+  return s;
+}

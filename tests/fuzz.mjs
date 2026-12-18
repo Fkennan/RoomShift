@@ -30,8 +30,22 @@ function genRoom(rnd, type) {
   const clutter = []; for (let i = 0, n = rnd() < .5 ? 0 : Math.floor(rnd() * 4); i < n; i++) { const w = 12 + rnd() * 24, d = 10 + rnd() * 20, x = 10 + rnd() * (W - w - 20), y = 10 + rnd() * (L - d - 20), R = { x0: x, y0: y, x1: x + w, y1: y + d }; if (used.some(u => R.x0 < u.x1 + 4 && R.x1 > u.x0 - 4 && R.y0 < u.y1 + 4 && R.y1 > u.y0 - 4) || inCut(x, y) || inCut(x + w, y + d)) continue; used.push(R); clutter.push([x, y, x + w, y + d, 3 + rnd() * 9]); }
   // a standing spot with room to turn
   let s = null; for (let t = 0; t < 400 && !s; t++) { const x = W * (.25 + rnd() * .5), y = L * (.25 + rnd() * .5); if (!inCut(x, y) && !used.some(u => x > u.x0 - 26 && x < u.x1 + 26 && y > u.y0 - 26 && y < u.y1 + 26)) s = { x, y }; }
+  if (process.env.MESSY) { // more, varied floor clutter, from its own random stream so default rooms stay the same
+    const r2 = random(Math.round(W * 131 + L * 17 + H)), sp = s || { x: W / 2, y: L / 2 }, n = 2 + Math.floor(r2() * (2 + Math.min(8, W * L / 6000)));
+    for (let t = 0, got = 0; t < n * 12 && got < n; t++) {
+      const w = 10 + r2() * 30, d = 8 + r2() * 22, h = 2 + r2() * 14, nearWall = r2() < .3, x = nearWall ? (r2() < .5 ? 2 + r2() * 4 : W - w - 2 - r2() * 4) : 8 + r2() * (W - w - 16), y = nearWall && r2() < .5 ? 2 + r2() * 4 : 8 + r2() * (L - d - 16);
+      const R = { x0: x, y0: y, x1: x + w, y1: y + d }; if (R.x0 < 0 || R.y0 < 0 || R.x1 > W || R.y1 > L) continue;
+      if (used.some(u => R.x0 < u.x1 + 4 && R.x1 > u.x0 - 4 && R.y0 < u.y1 + 4 && R.y1 > u.y0 - 4) || inCut(x, y) || inCut(x + w, y + d) || inCut(x + w, y) || inCut(x, y + d) || (sp.x > x - 28 && sp.x < x + w + 28 && sp.y > y - 28 && sp.y < y + d + 28)) continue;
+      used.push(R); got++; const c = [x, y, x + w, y + d, h];
+      if (r2() < .3 && w > 16) { const ex = [x + w * .3, y + d * .5, x + w * 1.0 + 4, y + d * 1.0 + 4, Math.max(2, h * .6)]; if (ex[2] < W - 1 && ex[3] < L - 1 && !inCut(ex[2], ex[3])) { c[5] = [ex]; c[2] = Math.max(c[2], ex[2]); c[3] = Math.max(c[3], ex[3]); c.irregular = 1; } }
+      clutter.push(c);
+    }
+  }
   return { W, L, H, cuts, doors, windows, items, clutter, s: s || { x: W / 2, y: L / 2 }, type: type.id };
 }
+import { score as scoreOne, SCORE, summary } from './score.mjs';
+const clean = v => typeof v === 'function' ? undefined : Array.isArray(v) ? v.map(clean) : ArrayBuffer.isView(v) ? v : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x !== 'function').map(([k2, x]) => [k2, clean(x)])) : v;
+const score = (R, f, k, out) => scoreOne(R, f, k, out, E);
 const SH = [], SC = [], rows = [], fails = [], E2 = [], IOU = [], times = [], groups = {}; let crashes = 0, noroom = 0, ok = 0, skipped = 0;
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',').map(Number) : null;
 for (let n = 0; n < N; n++) {
@@ -58,6 +72,7 @@ for (let n = 0; n < N; n++) {
     const adv = D.advice(room); if (!adv.length || adv.some(a => !a.n || /NaN|undefined/.test(a.n + a.why))) throw new Error('bad decor advice ' + JSON.stringify(adv.find(a => /NaN|undefined/.test(a.n + a.why))));
     const k = P.camH / f.camH, e = Math.max(Math.abs(f.W * k / (f.th && Math.abs(Math.sin(f.th)) > .7 ? R.L : R.W) - 1), Math.abs(f.L * k / (Math.abs(Math.sin(f.th)) > .7 ? R.W : R.L) - 1)), sc = Math.max(Math.abs(f.W / R.W - 1), Math.abs(f.L / R.L - 1), Math.abs(f.W / R.L - 1) < Math.abs(f.W / R.W - 1) ? Math.max(Math.abs(f.W / R.L - 1), Math.abs(f.L / R.W - 1)) : 0);
     const err = Math.min(Math.max(Math.abs(f.W / R.W - 1), Math.abs(f.L / R.L - 1)), Math.max(Math.abs(f.W / R.L - 1), Math.abs(f.L / R.W - 1)));
+    score(R, f, P.camH / f.camH, out); if (process.env.DUMP) { const v8 = await import('node:v8'), fs = await import('node:fs'); fs.mkdirSync(process.env.DUMP, { recursive: true }); fs.writeFileSync(`${process.env.DUMP}/${S0}_${n}.bin`, v8.serialize({ R, k: P.camH / f.camH, fit: clean({ fit: { camH: f.camH, W: f.W, L: f.L, th: f.th, d: f.d, cuts: f.cuts }, frames: s.fit.frames.map(r => ({ pos: r.pos, free: r.free, obs: r.obs })) }), f: { W: f.W, L: f.L, camH: f.camH } })); }
     E2.push(err); (groups[type.group] ||= []).push(err); ok++; const kk = P.camH / f.camH, shp = Math.min(Math.max(Math.abs(f.W * kk / R.W - 1), Math.abs(f.L * kk / R.L - 1)), Math.max(Math.abs(f.W * kk / R.L - 1), Math.abs(f.L * kk / R.W - 1))), scl = f.camH / P.camH - 1; SH.push(shp); SC.push(Math.abs(scl)); rows.push({ n, H: R.H, scl, shp, err, area: R.W * R.L, mode, g: type.group }); void e; void sc;
     if (V) console.log(tag, `scale ${(scl * 100).toFixed(1)}% shape ${(shp * 100).toFixed(1)}% -> ${f.W}x${f.L}${f.poly ? ' poly' + f.poly.length : ''} err ${(err * 100).toFixed(1)}% items ${out.items.length}/${R.items.length} clutter ${out.clutter.length}/${R.clutter.length} ${Math.round(times.at(-1))}ms ${Math.round(q1 - q0)}ms scan`);
     if (err > .25) fails.push(tag + ` -> size off ${(err * 100).toFixed(0)}% (${f.W}x${f.L})`);
@@ -66,7 +81,9 @@ for (let n = 0; n < N; n++) {
 console.log(`rooms ${N - skipped} (${skipped} skipped: simulated phone walked through furniture or walls): measured ${ok}, no room ${noroom}, crashes ${crashes} | size error median ${(pc(E2, .5) * 100).toFixed(1)}% p90 ${(pc(E2, .9) * 100).toFixed(1)}% max ${(pc(E2, 1) * 100).toFixed(1)}% | finish ms median ${Math.round(pc(times, .5))} max ${Math.round(pc(times, 1))}`);
 console.log(`scale error median ${(pc(SC, .5) * 100).toFixed(1)}% p90 ${(pc(SC, .9) * 100).toFixed(1)}% | shape error median ${(pc(SH, .5) * 100).toFixed(1)}% p90 ${(pc(SH, .9) * 100).toFixed(1)}%`); for (const H of [84, 96, 102, 108, 120, 150]) { const a = rows.filter(r => r.H === H); if (a.length) console.log(` ceiling ${H}: n ${a.length} scale ${(pc(a.map(r => Math.abs(r.scl)), .5) * 100).toFixed(1)}% bias ${(pc(a.map(r => r.scl), .5) * 100).toFixed(1)}% shape ${(pc(a.map(r => r.shp), .5) * 100).toFixed(1)}%`); }
 console.log('by group:', Object.entries(groups).map(([g, a]) => `${g} ${a.length}:${(pc(a, .5) * 100).toFixed(0)}%`).join(' '));
+const SM = summary();
+console.log(`furniture precision ${SM.furnPrec}% recall ${SM.furnRecall}% (${SCORE.fTP}/${SCORE.fi} found, ${SCORE.fCov}/${SCORE.ft} true) | clutter precision ${SM.clutPrec}% recall ${SM.clutRecall}% (${SCORE.cTP}/${SCORE.ci} found, ${SCORE.cCov}/${SCORE.ct} true) | clutter mistaken for furniture ${SM.clutAsFurn} found (${SM.clutAsFurnMissed} true piles missed that way, ${SM.clutAsFurnPct}%) | furniture mistaken for clutter ${SM.furnAsClut} found (${SM.furnAsClutMissed} true pieces missed that way, ${SM.furnAsClutPct}%)`);
 for (const f of fails) console.log('  ' + f);
-if (process.env.JSON) console.log('JSON ' + JSON.stringify({ rooms: N - skipped, measured: ok, noroom, crashes, median: +(pc(E2, .5) * 100).toFixed(1), p90: +(pc(E2, .9) * 100).toFixed(1), max: +(pc(E2, 1) * 100).toFixed(1), scaleP90: +(pc(SC, .9) * 100).toFixed(1), shapeP90: +(pc(SH, .9) * 100).toFixed(1), shapeMax: +(pc(SH, 1) * 100).toFixed(1) }));
+if (process.env.JSON) console.log('JSON ' + JSON.stringify({ rooms: N - skipped, measured: ok, noroom, crashes, median: +(pc(E2, .5) * 100).toFixed(1), p90: +(pc(E2, .9) * 100).toFixed(1), max: +(pc(E2, 1) * 100).toFixed(1), scaleP90: +(pc(SC, .9) * 100).toFixed(1), shapeP90: +(pc(SH, .9) * 100).toFixed(1), shapeMax: +(pc(SH, 1) * 100).toFixed(1), ...SM }));
 
 if (crashes) process.exitCode = 1;

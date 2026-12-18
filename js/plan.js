@@ -56,11 +56,12 @@ function cutouts(room, edit) {
     return `<g class="cut" data-cut="${i}" ${edit ? `tabindex="0" role="button" aria-label="Cut-out corner ${i + 1}"` : ''}>${R(wall, 'wall')}${R(hole, 'gap')}</g>`;
   }).join('');
 }
-// Clothes, bags and other things lying on the floor: hatched patches, under the furniture.
-function clutter(room, fs) {
+// Clothes, bags and other things lying on the floor: hatched amber patches with a dashed edge, under the furniture.
+// Tap one (when editing) to change it back to furniture if the scan got it wrong.
+function clutter(room, fs, edit) {
   const c = room.clutter || []; if (!c.length) return '';
-  return `<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f6e3c0"/><path d="M0 0V6" stroke="#d9a650" stroke-width="2.2"/></pattern></defs><g class="clut" aria-label="Things on the floor">` +
-    c.map(q => `<g><rect x="${q.x0}" y="${q.y0}" width="${q.x1 - q.x0}" height="${q.y1 - q.y0}" rx="3"/>${q.x1 - q.x0 > fs * 4.5 && q.y1 - q.y0 > fs * 1.6 ? `<text style="font-size:${fs * .8}px" x="${(q.x0 + q.x1) / 2}" y="${(q.y0 + q.y1) / 2}">${esc(q.name || 'things')}</text>` : ''}</g>`).join('') + '</g>';
+  return `<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f6e3c0"/><path d="M0 0V6" stroke="#d9a650" stroke-width="2.2"/></pattern></defs><g class="clut" aria-label="Clutter on the floor">` +
+    c.map((q, i) => `<g class="cl" data-cl="${i}" ${edit ? `tabindex="0" role="button" aria-label="Clutter: ${esc(q.name || 'things')}. Tap to change."` : ''}><rect x="${q.x0}" y="${q.y0}" width="${q.x1 - q.x0}" height="${q.y1 - q.y0}" rx="3"/>${q.x1 - q.x0 > fs * 4.5 && q.y1 - q.y0 > fs * 1.6 ? `<text style="font-size:${fs * .8}px" x="${(q.x0 + q.x1) / 2}" y="${(q.y0 + q.y1) / 2}">${esc(q.name || 'things')}</text>` : ''}</g>`).join('') + '</g>';
 }
 export function draw(room, items, { px = 350, clear, edit = false, sel, marks } = {}) {
   const vw = room.W + M * 2, vh = room.L + M * 2, maxH = px * 1.22, scale = Math.min(px / vw, maxH / vh), fs = 11 / scale;
@@ -73,7 +74,7 @@ export function draw(room, items, { px = 350, clear, edit = false, sel, marks } 
       : `<rect class="wall" x="-5" y="-5" width="${room.W + 10}" height="${room.L + 10}"/><rect class="floor" width="${room.W}" height="${room.L}"/><path class="grid" d="${grid}"/>`) +
     room.doors.map((o, i) => opening(room, o, 'door', i, edit)).join('') + room.windows.map((o, i) => opening(room, o, 'window', i, edit)).join('') +
     (room.poly ? [] : num).map((p, i) => `<text class="wn" style="font-size:${fs * .95}px" x="${p[0]}" y="${p[1] + (i % 2 ? fs * .33 : 0)}">${i + 1}</text>`).join('') +
-    cutouts(room, edit) + clutter(room, fs) +
+    cutouts(room, edit) + clutter(room, fs, edit) +
     `<g class="tapes">${tape(clear, fs)}</g>` +
     [...items].sort((a, b) => tucked(b, items) - tucked(a, items)).map(it => `<g class="${cls(it)}" data-id="${it.id}" style="${pos(it)}" ${edit ? `tabindex="0" role="button" aria-label="${esc(it.name)}"` : ''}><g class="sh" style="${turnOf(it)}">${body(it)}</g><g class="lb">${tucked(it, items) ? '' : label(it, fs)}</g></g>`).join('') + '</svg>';
 }
