@@ -1,0 +1,7 @@
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+/vendor/ort/ort.wasm.min.mjs
+  Content-Type: text/javascript
+/vendor/ort/ort-wasm-simd-threaded.mjs
+  Content-Type: text/javascript

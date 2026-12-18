@@ -1,0 +1,14 @@
+{
+  "name": "Roomshift",
+  "checks": [
+    {"name": "modules load", "cmd": "node tests/check.mjs"},
+    {"name": "stress test (quick)", "cmd": "node tests/fuzz.mjs 6 101"}
+  ],
+  "auto_detect_checks": false,
+  "push": {
+    "enabled": true,
+    "remote": "origin",
+    "branch": "main"
+  },
+  "_help": "checks: list of {\"name\":..., \"cmd\":...} run in this folder. tests/fuzz.mjs exits with an error on any crash. push only happens if a git remote named 'origin' exists AND every gate passes."
+}

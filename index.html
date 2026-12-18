@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Roomshift</title>
+<meta name="description" content="Turn the camera on, turn around, and get better layouts for your room.">
+<meta name="theme-color" content="#dfe5e3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Roomshift">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main id="view" tabindex="-1"></main>
+<nav id="tabs" aria-label="Main">
+  <button data-tab="room"><svg viewBox="0 0 24 24"><path d="M4 4h16v16h-5M9 20H4V4M9 20a6 6 0 0 1 6-6v6"/></svg>Room</button>
+  <button data-tab="news"><svg viewBox="0 0 24 24"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 12.500h6M7.500 16h3"/></svg>News</button>
+  <button data-tab="decor"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.9 1.4-2-.5-1.3.4-2.6 1.800-2.600H17a4 4 0 0 0 4-4c0-5-4-9.400-9-9.400z"/><circle cx="7.500" cy="11" r="1.300"/><circle cx="10.500" cy="7" r="1.300"/><circle cx="15.500" cy="7.500" r="1.300"/></svg>Decor</button>
+  <button data-tab="books"><svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM8 7h4v13H8zM13.200 5.800l3.800-1 4 14.500-3.800 1z"/></svg>Books</button>
+</nav>
+<dialog id="sheet" class="sheet"></dialog>
+<dialog id="scan" class="scan"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Roomshift needs JavaScript turned on.</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

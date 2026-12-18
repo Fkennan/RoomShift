@@ -1,0 +1,497 @@
+import { CATALOG, make, cat, uid } from './catalog.js';
+import { KINDS, findKinds } from './furniture.js';
+import { ROOM, ROOM_TYPES, guessRoom, findRooms } from './rooms.js';
+import { advice, stylesFor, STYLES, feetInches } from './decor.js';
+import { layouts, metrics, settle, keepIn, cost, rect } from './engine.js';
+import { parse, chips, tips } from './prompt.js';
+import { draw, slide, esc, feet } from './plan.js';
+import { poseFrom, heading, project } from './live.js';
+import { cam } from './path.js';
+import * as news from './news.js';
+import { BOOKS, TOPIC, deal } from './books.js';
+
+const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
+const view = $('#view'), sheet = $('#sheet'), scanner = $('#scan');
+const KEY = 'roomshift.v1';
+let db = { rooms: [], cur: null, saved: [] };
+try { const d = JSON.parse(localStorage.getItem(KEY)); if (Array.isArray(d?.rooms)) db = { ...db, ...d }; } catch { /* first run or private mode */ }
+// The scanner was rebuilt around one small model: settings stepped down after crashes of the old one start over.
+if (!db.scanner6) { delete db.mode; db.scanner6 = 1; try { localStorage.removeItem('roomshift.scanning'); localStorage.removeItem('roomshift.warm'); } catch { /* private mode */ } }
+let warned = false;
+function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { if (!warned) { warned = true; toast('This phone is not letting the app save. Private browsing can cause that.'); } } }
+// A short record of what the scanner did, shown under Scanner details so problems can be reported.
+// "5 ft 10 in", 5'10", "5 10", "70", "178 cm" -> inches
+const readHeight = t => { t = t.toLowerCase().trim(); if (!t) return 0; let m = t.match(/([\d.]+)\s*cm/); if (m) return +m[1] / 2.54; m = t.match(/^(\d)\s*(?:ft|feet|'|\s)\s*(\d{1,2}(?:\.\d)?)?/); if (m) return +m[1] * 12 + (+m[2] || 0); m = t.match(/^([\d.]+)/); if (!m) return 0; const v = +m[1]; return v > 100 ? v / 2.54 : v < 8 ? v * 12 : v; };
+// What the scan starts out believing about the phone's height above the floor.
+const phonePrior = () => { const a = db.phone, b = db.me > 48 && db.me < 90 ? { h: db.me * .84, sd: .05 } : null; return a && b ? (a.sd < b.sd ? a : b) : a || b || undefined; };
+function log(msg) { const t = new Date(); (db.log ||= []).push(`${t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${t.toTimeString().slice(0, 8)} ${String(msg).slice(0, 300)}`); if (db.log.length > 40) db.log.splice(0, db.log.length - 40); save(); }
+addEventListener('error', e => log('error: ' + (e.message || e.type) + (e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : '')));
+addEventListener('unhandledrejection', e => log('error: ' + (e.reason?.message || e.reason)));
+const PHONE = /iP(hone|ad|od)|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// The model looks at pictures this size (portrait). Bigger finds smaller things and edges more exactly, at more time and memory.
+const MODES = { full: 'Full detail', lite: 'Light', tiny: 'Lightest' }, SIZE = { full: [288, 384], lite: [192, 256], tiny: [160, 224] }, mode = () => db.mode || (PHONE ? 'lite' : 'full');
+// If the page dies in the middle of a scan, the marker is still there next time, and the scanner steps down a level.
+const CRASH = 'roomshift.scanning', mark = on => { try { on ? localStorage.setItem(CRASH, JSON.stringify({ t: Date.now(), mode: mode(), stage: on })) : localStorage.removeItem(CRASH); } catch { /* private mode */ } };
+const room = () => db.rooms.find(r => r.id === db.cur) || db.rooms[0];
+let tab = 'room', res = null, sel = null, ask = '', askErr = '', run = 0, notice = '';
+try { const c = JSON.parse(localStorage.getItem(CRASH)); if (c && Date.now() - c.t < 2 * 864e5) { const down = { full: 'lite', lite: 'tiny' }[c.mode]; log(`last scan stopped unexpectedly while ${c.stage} (${c.mode})`); if (down) { db.mode = down; notice = `The last scan stopped before it finished, likely because the phone ran short of memory. Roomshift has switched to ${MODES[down]} mode, which uses less. Close other apps, then try again.`; } else notice = 'The last scan stopped before it finished, even in the lightest mode. Close other apps and restart the phone, then try again. You can also draw the room by hand under Correct something.'; save(); } localStorage.removeItem(CRASH); } catch { /* fine */ }
+const planPx = () => Math.min(innerWidth, 560) - 32;
+
+let tt; function toast(text, act, fn) {
+  const t = $('#toast'); t.innerHTML = `<span>${esc(text)}</span>${act ? `<button>${esc(act)}</button>` : ''}`; t.classList.add('on');
+  if (act) $('button', t).onclick = () => { t.classList.remove('on'); fn(); };
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), act ? 8000 : 4500);
+}
+function undoable(text, change) {
+  const r = room(), old = JSON.stringify({ ...r }); change(r); save(); render();
+  toast(text, 'Undo', () => { const i = db.rooms.findIndex(x => x.id === r.id), o = JSON.parse(old); i < 0 ? db.rooms.push(o) : db.rooms[i] = o; db.cur = o.id; res = null; save(); render(); });
+}
+function newRoom(o = {}) { const r = { id: uid(), name: 'My room', W: 144, L: 132, doors: [{ wall: 2, pos: 118, width: 32 }], windows: [{ wall: 0, pos: 72, width: 48 }], items: [], small: {}, cuts: [], ...o }; r.cuts ||= []; return r; }
+function sample() {
+  const m = (t, x, y, r, o) => make(t, { x, y, r, ...o });
+  return newRoom({ name: 'Sample bedroom', items: [m('bed', 72, 37.5, 0), m('nightstand', 34, 8, 0), m('desk', 12, 92, 3), m('chair', 29, 92, 1), m('dresser', 134.5, 62, 1), m('shelf', 40, 126, 2), m('armchair', 92, 104, 0), m('box', 134, 14, 0)],
+    small: { shoe: { label: 'shoe', group: 'shoes', area: 0, n: 5 }, backpack: { label: 'backpack', group: 'bags', area: 0, n: 2 } } });
+}
+
+/* ---------- Room ---------- */
+const EX = ['More open space', 'More countertop space', 'More storage', 'Easier to walk through', 'A better place to work', 'Room for guests'];
+const CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 11l6-3.500v9L15 13"/></svg>';
+const details = () => `<details class="fix"><summary>Scanner details</summary>
+  <p class="mute sm" style="margin:6px 0 10px">If scanning crashes or stalls, use a lighter setting. Light, the default on phones, works on smaller pictures. Lightest uses the smallest pictures and the least memory, and still measures the room the same way.</p>
+  <div class="chips" role="group" aria-label="Scanner setting">${Object.entries(MODES).map(([k, v]) => `<button class="chip" data-mode="${k}" aria-pressed="${mode() === k}">${v}</button>`).join('')}</div>
+  <label class="fld" style="margin-top:12px"><span>Your height (optional). It sets the scale when the room gives no clue, like a ceiling or door.</span><input class="in" id="myh" inputmode="text" autocomplete="off" placeholder="5 ft 10 in or 178 cm" value="${db.me ? `${Math.floor(db.me / 12)} ft ${Math.round(db.me % 12)} in` : ''}"></label>
+  ${db.log?.length ? `<pre class="log">${esc(db.log.slice(-15).join('\n'))}</pre><button class="btn quiet" data-do="copylog">Copy these details</button>` : '<p class="mute sm">Nothing logged yet.</p>'}</details>`;
+const note = () => notice ? `<p class="note" role="status">${esc(notice)}</p>` : '';
+const askBox = t => `<form class="ask" id="ask"><label for="q"><h2>${t}</h2></label>
+      <textarea id="q" maxlength="300" enterkeyhint="go" placeholder="More open space, but keep the bed where it is">${esc(ask)}</textarea>
+      ${askErr ? `<p class="err" role="alert">${esc(askErr)}</p>` : ''}
+      <div class="chips">${EX.map(e => `<button type="button" class="chip" data-ex="${e}">${e}</button>`).join('')}</div>
+      <button class="btn main wide">Show me layouts</button></form>`;
+function roomView() {
+  const r = room();
+  if (!r) {
+    const s = sample(), px = Math.min(planPx(), 270);
+    return `<div class="hero"><h1>See your room a different way</h1><p class="mute">Turn the camera on, turn around once, turn it off. Roomshift measures the room, finds the furniture and works out better layouts.</p>${note()}<button class="power" data-do="on">${CAM}Camera on</button>${draw(s, s.items, { px, clear: metrics(s, s.items).clear })}
+      <button class="btn quiet wide" data-do="sample">Look at a sample room</button>${details()}</div>`;
+  }
+  if (res) return resultView(r);
+  return `<div class="head"><h1>${esc(r.name)}${ROOM[r.kind] && ROOM[r.kind].name !== r.name.replace(/ \d+$/, '') ? `<small class="kind">${esc(ROOM[r.kind].name)}</small>` : ''}</h1><button class="btn quiet" data-do="rooms">Rooms</button></div>
+    <button class="power" data-do="on">${CAM}Camera on</button>${note()}
+    ${draw(r, r.items, { px: planPx(), edit: true, sel, clear: r.items.length ? metrics(r, r.items).clear : null })}
+    <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span></p>
+    ${r.items.length ? `<button class="btn main wide" data-do="auto">Find better layouts</button>` : ''}
+    <details class="fix"><summary>Correct something</summary><p class="mute sm">Drag a piece, door or window to move it. Tap it to change its size or delete it.</p><div class="row"><button class="btn" data-do="add">Add piece</button><button class="btn" data-do="size">Room size</button><button class="btn" data-do="kind">Room type</button></div></details>
+    ${details()}
+    ${r.items.length ? askBox('Want something specific?') : ''}`;
+}
+const WHY = { easy: 'Moves as few big pieces as possible', full: 'Everything that can move, might', add: 'One new piece, sized to fit', less: 'Same room, one thing fewer' };
+const pct = v => Math.round(v * 100) + '%', sq = v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' sq ft', cu = v => Math.round(v) + ' cu ft';
+const ROWS = {
+  open: ['Largest clear area', m => sq(m.clear.sqft), m => m.clear.sqft], surface: ['Counter and tabletop', m => sq(m.surface), m => m.surface], storage: ['Storage volume', m => cu(m.storage), m => m.storage], flow: ['Floor reachable by a 3 ft path', m => pct(m.walk), m => m.walk],
+  counter: ['Counter easy to reach', m => pct(m.goal.counter), m => m.goal.counter], access: ['Storage easy to open', m => pct(m.goal.storage), m => m.goal.storage],
+  work: ['Desk spot score', m => pct(m.goal.work), m => m.goal.work], light: ['Window left clear', m => pct(m.goal.light), m => m.goal.light], social: ['Seating score', m => pct(m.goal.social), m => m.goal.social], sleep: ['Bed spot score', m => pct(m.goal.sleep), m => m.goal.sleep], tv: ['TV viewing score', m => pct(m.goal.tv), m => m.goal.tv],
+};
+const FOR = { open: ['open'], counter: ['surface', 'counter'], storage: ['storage', 'access'], flow: ['flow'] };
+const rowsFor = p => { const g = Object.keys(p.goals).flatMap(k => FOR[k] || [k]); return [...new Set([...g, 'open', 'flow'])]; };
+function headline(o) {
+  const g = rowsFor(res.plan).filter(k => Object.keys(res.plan.goals).length || k === 'open');
+  for (const k of g.slice(0, 2)) { const [, f, v] = ROWS[k], a = v(res.before), b = v(o.metrics); if (b > a * 1.02 + .001) return f(o.metrics).includes('%') ? `+${Math.round((b - a) * 100)} pts` : `+${f.length && k === 'storage' ? cu(b - a) : sq(b - a)}`; }
+  return '';
+}
+function resultView(r) {
+  const back = `<button class="back" data-do="back">‹ Back to the room</button>${note()}`;
+  if (res.busy) return `${back}<div class="busy" role="status">${draw(r, r.items, { px: planPx() * .7 })}<h2 id="step">${esc(res.busy)}</h2></div>`;
+  const ch = chips(res.plan), understood = `<div class="chips" aria-label="What the app understood">${ch.map((c, i) => `<button class="chip x" data-drop="${i}" aria-label="${esc(c.text)}. Remove">${esc(c.text)}</button>`).join('')}</div>`, t = tips(r, res.plan), tipHtml = t.length ? `<h2>Without moving furniture</h2><ul class="tips">${t.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  if (!res.options.length) return `${back}<h1>No better layout found</h1>${understood}<p>${res.plan.add.length ? 'That piece does not fit without blocking a door, a drawer or a walkway.' : res.blocked ? 'These pieces overlap or block each other however they are arranged. Check their sizes, or try taking one out.' : 'For this goal, your current layout is already about as good as these pieces allow.'} Unlocking a piece or adding “get rid of the…” to your request gives the planner more to work with.</p><p style="margin:16px 0 26px"><button class="btn" data-do="retry">Search again</button></p>${tipHtml}${askBox('Want something else?')}`;
+  const o = res.options[res.i], moved = new Set(o.moves.map(m => m.id));
+  return `${back}<h1>${res.options.length === 1 ? 'One way to do it' : `${['', '', 'Two', 'Three'][res.options.length]} ways to do it`}</h1>${understood}
+    <div class="opts">${res.options.map((x, i) => `<button class="opt" data-opt="${i}" aria-pressed="${i === res.i}"><span><b style="color:var(--ink);font-size:1rem">${esc(x.title)}</b><br>${WHY[x.kind]}</span><em>${headline(x)}</em></button>`).join('')}</div>
+    <div id="stagep" class="slide">${draw(r, res.show === 'after' ? o.items : r.items, { px: planPx(), clear: res.show === 'after' ? o.metrics.clear : res.before.clear, marks: res.show === 'after' ? moved : null })}</div>
+    <div class="seg"><button data-show="before" aria-pressed="${res.show === 'before'}">Now</button><button data-show="after" aria-pressed="${res.show === 'after'}">New layout</button></div>
+    <div class="row" style="margin-bottom:18px"><button class="btn" data-do="retry">Search again</button><button class="btn main" data-do="use">Use this layout</button></div>
+    <table class="nums"><thead><tr><th><span class="vh">Measure</span></th><th>Now</th><th>New</th></tr></thead><tbody>${rowsFor(res.plan).map(k => { const [n, f, v] = ROWS[k], up = v(o.metrics) > v(res.before) * 1.02; return `<tr><td>${n}</td><td>${f(res.before)}</td><td class="${up ? 'up' : ''}">${f(o.metrics)}</td></tr>`; }).join('')}</tbody></table>
+    <h2>What to move</h2><ul class="moves">${o.moves.map(m => `<li><label><input type="checkbox"><span>${m.verb} ${/^(Add)$/.test(m.verb) ? '' : 'the '}${esc(m.verb === 'Add' ? m.name : m.name.toLowerCase().replace(/\btv\b/, 'TV'))}${m.text ? `<small>${esc(m.text[0].toUpperCase() + m.text.slice(1))}</small>` : ''}</span></label></li>`).join('')}</ul>
+    ${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
+${askBox('Want something else?')}`;
+}
+async function go(plan) {
+  const me = ++run, r = room(); res = { plan, busy: 'Measuring the room' }; render(); scrollTo(0, 0);
+  try {
+    const out = await layouts(r, plan, s => { if (me === run && $('#step')) $('#step').textContent = s; });
+    if (me !== run) return; res = { plan, ...out, i: 0, show: 'before' }; render();
+    if (res.options.length) setTimeout(() => { if (me === run) show('after'); }, 500);
+  } catch (e) { console.error(e); if (me === run) { res = null; askErr = 'The planner stopped on this room. Check that every piece has a sensible size, then try again.'; render(); } }
+}
+function show(which) {
+  if (!res?.options) return; res.show = which; const r = room(), o = res.options[res.i], svg = $('#stagep svg'); if (!svg) return;
+  slide(svg, r, which === 'after' ? o.items : r.items, { px: planPx(), clear: which === 'after' ? o.metrics.clear : res.before.clear, marks: which === 'after' ? new Set(o.moves.map(m => m.id)) : null });
+  $$('[data-show]').forEach(b => b.setAttribute('aria-pressed', b.dataset.show === which));
+}
+function submit(text) {
+  ask = text.trim(); const p = parse(ask); askErr = '';
+  if (!p.ok) { askErr = !ask ? 'Type what you want first, or tap one of the ideas below.' : p.lock.length ? 'Got what should stay put. Now say what you want more of, such as open space or storage.' : 'That did not match anything the planner can work on. Try open space, counter space, storage, walking room, daylight, a place to work, or seating.'; render(); $('#q')?.focus(); return; }
+  document.activeElement?.blur(); go(p);
+}
+
+/* dragging on the plan */
+let drag = null;
+const toPlan = (svg, e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+view.addEventListener('pointerdown', e => {
+  const svg = e.target.closest?.('svg.edit'), g = e.target.closest?.('.it,.op,.cut'); if (!svg || !g || (e.button ?? 0) > 0) return;
+  const r = room(), p = toPlan(svg, e), it = r.items.find(i => i.id === g.dataset.id);
+  drag = { svg, g, it, p, x: e.clientX, y: e.clientY, id: e.pointerId, moved: false, before: JSON.stringify(r) }; if (it) { drag.ox = it.x - p.x; drag.oy = it.y - p.y; }
+  g.setPointerCapture?.(e.pointerId);
+});
+view.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return; if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  if (drag.g.dataset.cut) return; drag.moved = true; const r = room(), p = toPlan(drag.svg, e), it = drag.it;
+  if (it) {
+    it.x = p.x + drag.ox; it.y = p.y + drag.oy; keepIn(r, it);
+    const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; // stick to walls
+    if (it.x - hw < 5) it.x = hw; if (r.W - it.x - hw < 5) it.x = r.W - hw; if (it.y - hd < 5) it.y = hd; if (r.L - it.y - hd < 5) it.y = r.L - hd;
+    drag.g.style.transform = `translate(${it.x}px,${it.y}px)`;
+  } else {
+    const [k, i] = drag.g.dataset.op.split(':'), o = r[k + 's'][i], d = [p.y, r.W - p.x, r.L - p.y, p.x]; o.wall = d.indexOf(Math.min(...d));
+    const len = o.wall % 2 ? r.L : r.W; o.pos = Math.max(o.width / 2, Math.min(len - o.width / 2, o.wall % 2 ? p.y : p.x));
+    const tmp = document.createElement('div'); tmp.innerHTML = draw(r, [], { px: planPx(), edit: true }); const n = $(`[data-op="${k}:${i}"]`, tmp); drag.g.setAttribute('transform', n.getAttribute('transform')); drag.g.innerHTML = n.innerHTML;
+  }
+});
+const endDrag = e => {
+  if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null;
+  if (e.type === 'pointercancel') { const i = db.rooms.findIndex(x => x.id === room().id); db.rooms[i] = JSON.parse(d.before); return render(); }
+  if (d.moved) { save(); return render(); } openPart(d.g);
+};
+function openPart(g) { if (g.dataset.id) itemSheet(g.dataset.id); else if (g.dataset.cut) cutSheet(+g.dataset.cut); else openingSheet(...g.dataset.op.split(':')); }
+view.addEventListener('pointerup', endDrag); view.addEventListener('pointercancel', endDrag);
+view.addEventListener('touchmove', e => { if (drag) e.preventDefault(); }, { passive: false });
+view.addEventListener('keydown', e => {
+  const g = e.target.closest?.('.edit .it,.edit .op,.edit .cut'); if (!g) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return openPart(g); }
+  const v = { ArrowLeft: [-3, 0], ArrowRight: [3, 0], ArrowUp: [0, -3], ArrowDown: [0, 3] }[e.key], it = room().items.find(i => i.id === g.dataset.id);
+  if (v && it) { e.preventDefault(); it.x += v[0]; it.y += v[1]; keepIn(room(), it); save(); render(); $(`.it[data-id="${it.id}"]`)?.focus(); }
+});
+
+/* ---------- Sheets ---------- */
+function open(html, onClose) { sheet.onclick = null; sheet.innerHTML = html; sheet.onclose = () => { if (sheet.open) return; onClose?.(); sheet.innerHTML = ''; }; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
+const num = (v, a, b, d) => { v = parseFloat(v); return Number.isFinite(v) ? Math.max(a, Math.min(b, v)) : d; };
+sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+const numIn = (n, l, v) => `<label class="fld"><span>${l}</span><input class="in" name="${n}" type="number" inputmode="decimal" min="1" step="any" value="${v}"></label>`;
+function itemSheet(id) {
+  const r = room(), it = r.items.find(i => i.id === id); sel = id; $$('.it').forEach(g => g.classList.toggle('sel', g.dataset.id === id));
+  open(`<form method="dialog"><h2>${esc(it.name)}</h2><div class="two"><label class="fld"><span>Name</span><input class="in" name="name" maxlength="28" value="${esc(it.name)}"></label>
+    <label class="fld"><span>What it is</span><input class="in" name="q" type="search" autocomplete="off" placeholder="${esc(cat(it).label)}" aria-describedby="kinds"></label></div><div class="list kinds" id="kinds" role="listbox" aria-label="Kinds of furniture"></div><input type="hidden" name="type" value="${esc(it.kind || it.type)}">
+    <div class="tri">${numIn('w', 'Width (in)', it.w)}${numIn('d', 'Depth (in)', it.d)}${numIn('h', 'Height (in)', it.h)}</div>
+    <label class="sw"><input type="checkbox" name="locked" ${it.locked ? 'checked' : ''}><span>Stays put <span class="mute">(layouts will not move it)</span></span></label>
+    <div class="row"><button class="btn" type="button" data-turn>Turn</button><button class="btn main" value="ok">Done</button></div><button class="btn danger wide" type="button" data-del>Delete ${esc(it.name.toLowerCase())}</button></form>`, () => { sel = null; save(); render(); });
+  const f = $('form', sheet);
+  const pick = id => { const k = KINDS[id], c = k ? { ...CATALOG[k.base], ...k } : CATALOG[id]; if (f.name.value.startsWith(cat(it).label) || !f.name.value.trim()) f.name.value = c.label; f.type.value = id; f.w.value = c.w; f.d.value = c.d; f.h.value = c.h; f.locked.checked = !!c.fixed; f.q.value = ''; f.q.placeholder = c.label; list(); apply(); };
+  const list = () => { const q = f.q.value.trim(), m = q ? findKinds(q).slice(0, 40) : findKinds('', it.type).filter(([, k]) => k.plain).slice(0, 24); $('#kinds', sheet).innerHTML = m.map(([id, k]) => `<button type="button" class="chip" role="option" data-kind="${id}" aria-selected="${id === it.kind}">${esc(k.label)}</button>`).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa or desk.</p>'; };
+  f.q.oninput = list; $('#kinds', sheet).onclick = e => { const b = e.target.closest('[data-kind]'); if (b) pick(b.dataset.kind); }; list();
+  const apply = () => { const id = f.type.value, k = KINDS[id]; it.type = k ? k.base : id; if (k) it.kind = id; else delete it.kind; it.name = f.name.value.trim() || cat(it).label; const back = backWall(r, it); it.w = num(f.w.value, 4, 240, it.w); it.d = num(f.d.value, 4, 240, it.d); it.h = num(f.h.value, 1, 120, it.h); it.locked = f.locked.checked; if (back) toWall(r, it); keepIn(r, it); };
+  f.addEventListener('change', apply); f.onsubmit = apply;
+  $('[data-turn]', sheet).onclick = () => { apply(); const b = backWall(r, it); it.r = (it.r + 1) % 4; if (b) toWall(r, it); keepIn(r, it); save(); render(); };
+  $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} deleted`, r => { r.items = r.items.filter(i => i.id !== id); }); };
+}
+const backWall = (r, it) => { const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; return [it.y - hd, r.W - it.x - hw, r.L - it.y - hd, it.x - hw][it.r] < 2; };
+function toWall(r, it) { if (it.r === 0) it.y = it.d / 2; if (it.r === 1) it.x = r.W - it.d / 2; if (it.r === 2) it.y = r.L - it.d / 2; if (it.r === 3) it.x = it.d / 2; }
+function openingSheet(k, i) {
+  const r = room(), a = r[k + 's'], o = a[i], n = k === 'door' ? 'Door' : 'Window';
+  open(`<form method="dialog"><h2>${n} on wall ${o.wall + 1}</h2>${numIn('w', 'Width (in)', o.width)}<p class="mute sm" style="margin-bottom:14px">Drag it along the walls to move it.</p><button class="btn main wide" value="ok">Done</button><button class="btn danger wide" type="button" data-del>Delete ${n.toLowerCase()}</button></form>`, () => {
+    const len = o.wall % 2 ? r.L : r.W; o.pos = Math.max(o.width / 2, Math.min(len - o.width / 2, o.pos)); save(); render(); });
+  $('form', sheet).w.oninput = e => { o.width = num(e.target.value, 10, o.wall % 2 ? r.L : r.W, o.width); };
+  $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); undoable(`${n} deleted`, r => r[k + 's'].splice(i, 1)); };
+}
+// A corner taken out of the room. Its size is measured from the corner it sits in.
+function cutSheet(i) {
+  const r = room(), c = r.cuts[i], right = c.x1 >= r.W - 1, low = c.y1 >= r.L - 1;
+  open(`<form method="dialog"><h2>Cut-out corner</h2><p class="mute sm" style="margin-bottom:14px">For L-shaped rooms, alcoves and closets: the part of the box that is not floor.</p><div class="two">${numIn('w', 'Along walls 1 and 3 (in)', c.x1 - c.x0)}${numIn('h', 'Along walls 2 and 4 (in)', c.y1 - c.y0)}</div><button class="btn main wide" value="ok">Done</button><button class="btn danger wide" type="button" data-del>Delete cut-out</button></form>`, () => { save(); render(); });
+  const f = $('form', sheet); f.addEventListener('input', () => { const w = num(f.w.value, 12, r.W - 24, c.x1 - c.x0), h = num(f.h.value, 12, r.L - 24, c.y1 - c.y0); if (right) c.x0 = r.W - w; else c.x1 = w; if (low) c.y0 = r.L - h; else c.y1 = h; });
+  $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); undoable('Cut-out deleted', r => r.cuts.splice(i, 1)); };
+}
+function kindSheet() {
+  const r = room(), rows = q => (q ? findRooms(q) : ROOM_TYPES).slice(0, 80).map(t => `<button class="chip" data-room="${t.id}" aria-pressed="${t.id === r.kind}">${esc(t.name)}</button>`).join('') || '<p class="mute sm">No room by that name.</p>';
+  open(`<h2>What room is this?</h2><p class="mute sm">It sets what layouts aim for and the decor advice. ${ROOM_TYPES.length} kinds of room.</p><label class="fld"><span>Search</span><input class="in" type="search" id="roomq" autocomplete="off" placeholder="Nursery, home gym, salon…"></label><div class="list" id="rooml">${rows('')}</div>`);
+  $('#roomq', sheet).oninput = e => { $('#rooml', sheet).innerHTML = rows(e.target.value.trim()); };
+  sheet.onclick = e => { const b = e.target.closest('[data-room]'); if (!b) return; sheet.onclick = null; const old = ROOM[r.kind]?.name; r.kind = b.dataset.room; if (!old || r.name.replace(/ \d+$/, '') === old || r.name === 'My room') r.name = nameRoom([], r.kind); save(); sheet.close(); render(); };
+}
+function addSheet() {
+  const kinds = q => (q ? findKinds(q).slice(0, 60) : Object.keys(CATALOG).filter(k => k !== 'other').map(k => [k, CATALOG[k]])).map(([k, c]) => `<button class="chip" data-add="${k}">${esc(c.label)}</button>`).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa or lamp.</p>';
+  open(`<h2>Add a piece</h2><label class="fld"><span>Search ${Object.keys(KINDS).length.toLocaleString()} kinds of furniture</span><input class="in" type="search" id="addq" autocomplete="off" placeholder="Queen bed, bar stool, piano…"></label><div class="list"><button class="chip" data-op="door">Door</button><button class="chip" data-op="window">Window</button><button class="chip" data-op="cut">Cut-out corner</button></div><div class="list" id="addl">${kinds('')}</div>`);
+  $('#addq', sheet).oninput = e => { $('#addl', sheet).innerHTML = kinds(e.target.value.trim()); };
+  sheet.onclick = e => {
+    const b = e.target.closest('.chip'); if (!b) return; sheet.onclick = null; const r = room(); sheet.close();
+    if (b.dataset.op === 'cut') { const C = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([cx, cy]) => { const w = Math.min(36, r.W / 3), h = Math.min(36, r.L / 3), q = { x0: cx ? r.W - w : 0, x1: cx ? r.W : w, y0: cy ? r.L - h : 0, y1: cy ? r.L : h }; return [r.items.reduce((s, i) => { const a = rect(i); return s + Math.max(0, Math.min(a.x1, q.x1) - Math.max(a.x0, q.x0)) * Math.max(0, Math.min(a.y1, q.y1) - Math.max(a.y0, q.y0)); }, 0), q]; }).sort((a, b) => a[0] - b[0]); (r.cuts ||= []).push(C[0][1]); save(); render(); return cutSheet(r.cuts.length - 1); }
+    if (b.dataset.op) { const k = b.dataset.op; r[k + 's'].push({ wall: k === 'door' ? 3 : 1, pos: r.L / 2, width: Math.min(r.L, k === 'door' ? 32 : 36) }); save(); render(); toast(`${k === 'door' ? 'Door' : 'Window'} added. Drag it into place.`); return; }
+    const it = make(b.dataset.add), same = r.items.filter(i => i.type === it.type).length; if (same) it.name += ' ' + (same + 1);
+    let best = 1e9, at; for (let w = 0; w < 4; w++) for (let p = 0; p <= 1; p += .1) { const c = { ...it, r: w }; const len = w % 2 ? r.L : r.W, u = c.w / 2 + p * Math.max(0, len - c.w); if (w % 2) c.y = u; else c.x = u; toWall(r, c); keepIn(r, c); const v = cost(r, [...r.items, c], { goals: {} }).hard; if (v < best - 1e-6) { best = v; at = c; } }
+    r.items.push(at); save(); render(); itemSheet(at.id);
+  };
+}
+const ftIn = (n, l, v) => `<fieldset class="fld" style="border:0;padding:0;margin:0 0 14px"><legend style="font-size:.9rem;font-weight:650;margin-bottom:5px;padding:0">${l}</legend><div class="ft"><input class="in" aria-label="${l}, feet" name="${n}f" type="number" inputmode="numeric" min="3" max="60" value="${Math.floor(v / 12)}"><span>ft</span><input class="in" aria-label="${l}, inches" name="${n}i" type="number" inputmode="decimal" min="0" max="11.9" step="any" value="${Math.round(v % 12)}"><span>in</span></div></fieldset>`;
+const readFt = (f, n, d) => { const ft = parseFloat(f[n + 'f'].value), i = parseFloat(f[n + 'i'].value) || 0; return Number.isFinite(ft) ? Math.max(48, Math.min(720, Math.round(ft * 12 + i))) : d; };
+function resize(r, W, L) {
+  const kx = W / r.W, ky = L / r.L; r.cuts = (r.cuts || []).map(c => ({ x0: Math.round(c.x0 * kx), x1: Math.round(c.x1 * kx), y0: Math.round(c.y0 * ky), y1: Math.round(c.y1 * ky) })); r.poly = r.poly ? r.poly.map(([x, y]) => [Math.round(x * kx), Math.round(y * ky)]) : null; for (const o of [...r.doors, ...r.windows]) if (o.at) { o.at.x = Math.round(o.at.x * kx); o.at.y = Math.round(o.at.y * ky); } r.clutter = (r.clutter || []).map(c => ({ ...c, x0: Math.round(c.x0 * kx), x1: Math.round(c.x1 * kx), y0: Math.round(c.y0 * ky), y1: Math.round(c.y1 * ky) }));
+  for (const [k, n] of [['W', W], ['L', L]]) { const o = r[k]; for (const p of [...r.doors, ...r.windows]) if ((p.wall % 2 ? 'L' : 'W') === k) { p.width = Math.min(p.width, n); p.pos = Math.max(p.width / 2, Math.min(n - p.width / 2, p.pos * n / o)); } for (const i of r.items) { const a = k === 'W' ? 'x' : 'y', half = ((k === 'W') === !(i.r % 2) ? i.w : i.d) / 2; if (o - i[a] - half < 2) i[a] = n - half; } r[k] = n; }
+  r.items.forEach(i => keepIn(r, i));
+}
+function sizeSheet() {
+  const r = room();
+  open(`<form method="dialog"><h2>Room size</h2><label class="fld"><span>Name</span><input class="in" name="name" maxlength="30" value="${esc(r.name)}"></label>${ftIn('w', 'Walls 1 and 3', r.W)}${ftIn('l', 'Walls 2 and 4', r.L)}<button class="btn main wide" value="ok">Save</button><button class="btn danger wide" type="button" data-del>Delete this room</button></form>`);
+  const f = $('form', sheet); f.onsubmit = () => { r.name = f.elements.name.value.trim() || r.name; const W = readFt(f, 'w', r.W), L = readFt(f, 'l', r.L); if (r.scan && (W !== r.W || L !== r.L)) { const k = Math.sqrt(W / r.scan.W * L / r.scan.L); if (k > .75 && k < 1.33) { db.phone = { h: r.scan.h * k, sd: .03 }; toast('Saved. Future scans will use this to measure better.'); } } resize(r, W, L); save(); render(); };
+  $('[data-del]', sheet).onclick = () => { sheet.close(); undoable(`${r.name} deleted`, r => { db.rooms = db.rooms.filter(x => x !== r); db.cur = db.rooms[0]?.id || null; }); };
+}
+function roomsSheet() {
+  open(`<h2>Rooms</h2><div style="display:grid;gap:8px;margin-bottom:16px">${db.rooms.map(r => `<button class="opt" data-room="${r.id}" aria-pressed="${r.id === room().id}" style="border-color:${r.id === room().id ? 'var(--tape)' : 'var(--line)'}"><b>${esc(r.name)}</b><span>${feet(r.W)} × ${feet(r.L)}</span></button>`).join('')}</div><div class="row"><button class="btn" data-n="blank">Draw one by hand</button></div>`);
+  $$('[data-room]', sheet).forEach(b => b.onclick = () => { db.cur = b.dataset.room; ask = askErr = ''; save(); sheet.close(); render(); });
+  $$('[data-n]', sheet).forEach(b => b.onclick = () => { sheet.close(); act.blank(); });
+}
+
+/* ---------- Live scanner: camera on, turn around, camera off ---------- */
+let sc = null, eye = null;
+// One background worker, kept warm between scans. Falls back to a single core if several will not start.
+function startEye() {
+  if (eye && eye.state !== 'fail' && eye.mode === mode()) return eye; if (eye) eye.w?.terminate();
+  const m = mode(), e = eye = { state: 'loading', p: 0, busy: false, ms: 0, mode: m, at: Date.now() }, cores = IOS ? 1 : self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1; // one thread on iPhone: less memory
+  const boot = threads => {
+    const w = e.w = new Worker(new URL('./seg.js', import.meta.url), { type: 'module' }); let dog;
+    const pet = () => { clearTimeout(dog); dog = setTimeout(() => bad('no answer'), 60000); };
+    const bad = why => { clearTimeout(dog); if (e.w !== w) return; w.terminate(); log(`scanner did not start (${threads} threads, ${m}): ${why}`); if (threads > 1) boot(1); else { e.state = 'fail'; paint(); } };
+    w.onerror = x => { if (e.state === 'loading') bad(x.message || 'worker failed'); };
+    w.onmessage = ({ data: d }) => {
+      if (d.type === 'progress') { pet(); e.p = d.p; const b = $('.prog i', scanner); if (b) b.style.width = d.p * 100 + '%'; }
+      if (d.type === 'ready') { clearTimeout(dog); e.state = 'ok'; log(`scanner ready: ${m}, ${threads} thread${threads > 1 ? 's' : ''}, ${Math.round((Date.now() - e.at) / 1000)} s, first picture ${Math.round(d.ms)} ms`); try { localStorage.setItem('roomshift.warm', '1'); } catch { /* fine */ } paint(); }
+      if (d.type === 'error') { if (e.state === 'loading') bad(d.text); else { e.busy = false; log('scanner: ' + d.text); e.on?.(d); } }
+      if (d.type === 'measured') { e.busy = false; e.ms = e.ms ? e.ms * .8 + d.ms * .2 : d.ms; e.on?.(d); }
+    };
+    pet(); w.postMessage({ type: 'load', threads, size: SIZE[m] });
+  };
+  boot(cores); return e;
+}
+// Once, before the first scan: the person's height is the best clue to scale. Starting from the sheet's own button
+// keeps the tap that iOS needs for the motion and camera permissions.
+function heightSheet() {
+  open(`<h2>Before your first scan</h2><p class="mute sm">How tall are you? The app uses it to get sizes right when a room has no other clue. You can skip this, or change it later under Scanner details.</p>
+    <label class="fld"><span>Your height</span><input class="in" id="h1" autocomplete="off" placeholder="5 ft 10 in or 178 cm"></label>
+    <div class="row"><button class="btn main" type="button" id="hgo">Start scanning</button><button class="btn quiet" type="button" id="hskip">Skip</button></div>`);
+  const go = keep => { if (keep) { const h = readHeight($('#h1', sheet).value); if (h > 48 && h < 90) { db.me = Math.round(h); log(`height set to ${db.me} in`); } } db.askedH = 1; save(); sheet.close(); notice = ''; render(); cameraOn(); };
+  $('#hgo', sheet).onclick = () => go(true); $('#hskip', sheet).onclick = () => go(false);
+}
+function cameraOn() {
+  mark('starting'); log(`camera on (${mode()})`);
+  // iPhone only shows the motion prompt straight after a tap, so ask before anything else
+  const motion = typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission ? DeviceOrientationEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
+  startEye(); goLive(motion);
+}
+async function goLive(motion) {
+  const me = sc = { pose: null, log: [], speed: 0, st: { tracks: [], around: 0, dark: 0, sd: 1 }, n: 0, held: null };
+  scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" hidden aria-hidden="true"></div></div><div class="lbot"></div></div>`;
+  if (!scanner.open) scanner.showModal(); paint();
+  me.brain = new Worker(new URL('./brain.js', import.meta.url), { type: 'module' }); me.brain.onmessage = e => onBrain(me, e.data); me.brain.onerror = e => { log('scan maths did not start: ' + e.message); if (sc === me) { me.broke = true; paint(); } };
+  me.brain.postMessage({ type: 'start', lens: db.lens, height: phonePrior() }); cam.f = db.lens || .76;
+  if (await motion !== 'granted') me.noMotion = true; if (sc !== me) return;
+  addEventListener('deviceorientation', onTurn); setTimeout(() => { if (sc === me && !me.pose) { me.noMotion = true; paint(); } }, 2500);
+  await camera(); if (sc !== me) return;
+  try { me.lock = await navigator.wakeLock?.request('screen'); } catch { /* the screen may dim */ }
+  if (sc !== me) { me.lock?.release(); return; }
+  eye.busy = false; eye.on = onSeen; me.raf = requestAnimationFrame(tick); paint(); mark('scanning');
+}
+async function camera() {
+  const me = sc; me.camErr = false;
+  try {
+    if (!navigator.mediaDevices) throw 0;
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } } });
+    if (sc !== me) return s.getTracks().forEach(t => t.stop()); me.stream = s; const v = $('video', scanner); v.srcObject = s; await v.play().catch(() => {});
+    const fix = () => { if (!v.videoWidth || sc !== me) return; me.rot = (innerHeight > innerWidth) !== (v.videoHeight > v.videoWidth) ? 90 : 0; if (me.rot) log(`camera picture came sideways (${v.videoWidth} x ${v.videoHeight}); turning it`); turnVideo(v); };
+    if (v.videoWidth) fix(); else v.addEventListener('loadedmetadata', fix, { once: true });
+  } catch { if (sc === me) me.camErr = true; } paint();
+}
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && sc && !sc.done && sc.lock?.released) { try { sc.lock = await navigator.wakeLock.request('screen'); } catch { /* the screen may dim */ } } });
+function onTurn(e) {
+  if (!sc || e.alpha === null || e.beta === null) return; if (sc.noMotion) { sc.noMotion = false; paint(); }
+  const p = poseFrom(e.alpha, e.beta, e.gamma, screen.orientation?.angle ?? window.orientation ?? 0), t = performance.now(), q = sc.log[sc.log.length - 1];
+  if (q && t > q.t) { const c = Math.max(-1, Math.min(1, p.fwd.reduce((s, v, i) => s + v * q.p.fwd[i], 0))); sc.speed = sc.speed * .85 + .15 * Math.acos(c) / (t - q.t) * 57300; }
+  sc.pose = p; sc.log.push({ t, p }); if (sc.log.length > 40) sc.log.shift();
+}
+const frameC = document.createElement('canvas'), heldC = document.createElement('canvas');
+// rot: how far to turn the camera's picture so it stands the way the phone is held (some iPhone home screen apps get it sideways)
+function put(g, src, w, h, rot) { g.save(); g.translate(w / 2, h / 2); g.rotate(rot * Math.PI / 180); const s = rot % 180 ? [h, w] : [w, h]; g.drawImage(src, -s[0] / 2, -s[1] / 2, s[0], s[1]); g.restore(); }
+function shot(src, w, h, rot = 0) { frameC.width = w; frameC.height = h; const g = frameC.getContext('2d', { willReadFrequently: true }); put(g, src, w, h, rot); return g.getImageData(0, 0, w, h).data; }
+const dims = v => sc?.rot % 180 ? [v.videoHeight, v.videoWidth] : [v.videoWidth, v.videoHeight];
+function turnVideo(v) { if (!v) return; const r = sc?.rot || 0, b = v.parentNode; v.classList.toggle('turned', !!r); v.style.transform = r ? `translate(-50%,-50%) rotate(${r}deg)` : ''; v.style.width = r % 180 ? b.clientHeight + 'px' : ''; v.style.height = r % 180 ? b.clientWidth + 'px' : ''; }
+// About ten times a second a small grey picture goes to the movement tracker. Whenever the slow models are free, the same
+// moment is also kept at full size until the tracker says what it should be used for.
+function tick() {
+  const me = sc; if (!me || me.done) return; me.raf = requestAnimationFrame(tick); const v = $('video', scanner); if (!v?.videoWidth || !me.pose) return;
+  const now = performance.now(), [W, H] = dims(v), rot = me.rot || 0; if (eye.busy && me.sent && now - me.sent > 15000) { me.brain.postMessage({ type: 'lost', id: me.job }); eye.busy = false; }
+  if (eye.state === 'ok' && now - (me.grey || 0) > 88) {
+    me.grey = now; const k = 320 / Math.max(W, H), w = Math.round(W * k), h = Math.round(H * k), px = shot(v, w, h, rot), gray = new Uint8ClampedArray(w * h); for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
+    const at = (me.log.findLast?.(l => l.t <= now - 50) || me.log[0])?.p || me.pose; let ask = 0; // the picture on screen is a moment old, so pair it with where the phone pointed then
+    if (!eye.busy && !me.held && me.speed < 70) { const q = Math.min(1, 800 / Math.max(W, H)); heldC.width = Math.round(W * q); heldC.height = Math.round(H * q); put(heldC.getContext('2d'), v, heldC.width, heldC.height, rot); ask = ++me.n; me.held = { W, H }; }
+    me.brain.postMessage({ type: 'see', gray: gray.buffer, w, h, pose: at, ask, at: Date.now(), n: me.seen = (me.seen || 0) + 1 }, [gray.buffer]);
+  }
+  overlay(v); cone(); if (now - (me.hintAt || 0) > 400) { me.hintAt = now; hint(); }
+}
+function onBrain(me, d) {
+  if (sc !== me) return;
+  if (d.type === 'job' && me.held && !me.done) {
+    const { W, H } = me.held; me.held = null;
+    if (d.kind === 'measure') { me.job = d.id; me.dim = [W, H]; me.sent = performance.now(); eye.busy = true; const [a, b] = SIZE[eye.mode], [w, h] = H >= W ? [a, b] : [b, a], px = shot(heldC, w, h).buffer; eye.w.postMessage({ type: 'measure', id: d.id, px, w, h }, [px]); }
+  }
+  if (d.type === 'here') me.st.stand = d.stand;
+  if (d.type === 'state' && d.flip && !me.flipped) { // the picture is upside down compared with the motion sensors: turn it and start over
+    me.flipped = true; me.rot = ((me.rot || 0) + 180) % 360; turnVideo($('video', scanner)); log('camera picture was upside down; turned it'); me.st = { tracks: [], around: 0, dark: 0, sd: 1 }; me.brain.postMessage({ type: 'start', lens: db.lens, height: phonePrior() }); return; }
+  if (d.type === 'state') { const n = me.st.tracks.filter(t => t.ok && t.kind === 'floor').length; me.st = d; cam.f = d.lens; if (d.tracks.filter(t => t.ok && t.kind === 'floor').length > n) navigator.vibrate?.(12); drawMap(); tally(); }
+  if (d.type === 'done') me.finish?.(d); if (d.type === 'oops') { log('scan maths: ' + d.text.split('\n').slice(0, 2).join(' ')); if (d.finish) me.finish?.({ f: null, part: 0 }); }
+}
+function onSeen(d) {
+  if (!sc || sc.done || d.id !== sc.job) return; const [W, H] = sc.dim; sc.sent = 0;
+  if (d.type === 'error') sc.brain.postMessage({ type: 'lost', id: d.id }); else sc.brain.postMessage({ type: 'measured', id: d.id, grid: d.grid, W, H }, [d.grid.cls.buffer, d.grid.fm.buffer, d.grid.cm.buffer]);
+}
+const fitCover = v => { const b = v.parentNode, w = b.clientWidth, h = b.clientHeight, [W, H] = dims(v), k = Math.max(w / W, h / H); return { w, h, k, x: (w - W * k) / 2, y: (h - H * k) / 2 }; };
+function overlay(v) {
+  const c = $('.ov', scanner), m = fitCover(v), dpr = Math.min(2, devicePixelRatio || 1); if (c.width !== Math.round(m.w * dpr) || c.height !== Math.round(m.h * dpr)) { c.width = Math.round(m.w * dpr); c.height = Math.round(m.h * dpr); }
+  const g = c.getContext('2d'), now = Date.now(), st = sc.st; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, m.w, m.h); g.font = '700 13px "Avenir Next",system-ui,sans-serif'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  const [VW, VH] = dims(v);
+  for (const t of st.tracks) {
+    const age = now - t.at; if ((!t.ok && age > 2500) || (t.kind === 'small' && age > 3000)) continue; let p, away = t.away * st.camH;
+    if (t.it && st.stand && age > 700) { // placed on the plan: draw it from where the person stands now
+      const i = t.it, hw = (i.r % 2 ? i.d : i.w) / 2, hd = (i.r % 2 ? i.w : i.d) / 2, q = []; away = Math.hypot(Math.max(0, Math.abs(i.x - st.stand.x) - hw), Math.max(0, Math.abs(i.y - st.stand.y) - hd));
+      for (const [a, b] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]) for (const z of t.kind === 'clutter' ? [0] : [0, i.h]) { const dx = i.x + a - st.stand.x, dy = st.stand.y - i.y - b; q.push(project(sc.pose, 0, { az: Math.atan2(dx, dy) + st.turn, el: Math.atan2(z - st.camH, Math.hypot(dx, dy)) }, VW, VH)); }
+      if (q.some(z => !z)) continue; if (t.kind === 'clutter') p = q; else { const xs = q.map(z => z[0]), ys = q.map(z => z[1]), a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), e = Math.max(...ys); p = [[a, c], [b, c], [b, e], [a, e]]; }
+    } else continue;
+    const s = p.map(q => [q[0] * m.k + m.x, q[1] * m.k + m.y]), xs = s.map(q => q[0]), ys = s.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); if (x1 < 0 || y1 < 0 || x0 > m.w || y0 > m.h) continue;
+    if (t.kind === 'clutter') { g.fillStyle = 'rgba(240,184,92,.22)'; g.strokeStyle = '#f0b85c'; g.lineWidth = 2; g.setLineDash([5, 4]); g.beginPath(); s.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.closePath(); g.fill(); g.stroke(); g.setLineDash([]); const n = t.name, w = g.measureText(n).width + 12, lx = Math.max(4, Math.min(m.w - w - 4, (x0 + x1) / 2 - w / 2)), ly = Math.max(4, Math.min(m.h - 26, (y0 + y1) / 2 - 11)); g.fillStyle = '#f0b85c'; g.fillRect(lx, ly, w, 22); g.fillStyle = '#2a1c06'; g.fillText(n, lx + 6, ly + 11.5); continue; }
+    g.globalAlpha = t.ok ? 1 : .7; g.strokeStyle = t.ok ? '#7dbcff' : '#fff'; g.lineWidth = t.ok ? 3 : 1.5; g.setLineDash(t.ok ? [] : [6, 5]); g.beginPath(); s.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); g.closePath(); g.stroke(); g.setLineDash([]);
+    if (t.ok) { const n = CATALOG[t.type].label + (away ? `  ${feet(away)}` : ''), w = g.measureText(n).width + 14, lx = Math.max(4, Math.min(m.w - w - 4, x0)), ly = Math.max(4, Math.min(m.h - 30, y0)); g.fillStyle = '#7dbcff'; g.fillRect(lx, ly, w, 24); g.fillStyle = '#0c1824'; g.fillText(n, lx + 7, ly + 12.5); }
+    g.globalAlpha = 1;
+  }
+}
+function drawMap() { const m = $('.map', scanner), r = sc.st.room; if (!m || !r) return; m.hidden = false; m.innerHTML = draw(r, r.items, { px: 118 }).replace('</svg>', `<g class="me"><path d="M0 0L-34 -62H34Z"/><circle r="6"/></g></svg>`) + `<b>${feet(r.W)} × ${feet(r.L)}</b>`; cone(); }
+function cone() { const g = $('.map .me', scanner), p = sc.st.stand; if (g && sc.pose && p) g.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${(heading(sc.pose) - sc.st.turn) * 57.2958})`); }
+function hint() {
+  const h = $('.hint', scanner); if (!h || !sc) return; let s; const a = sc.st.around, full = a > .93; if (full) sc.fullAt ||= performance.now();
+  if (sc.camErr) s = 'The camera is blocked.'; else if (sc.noMotion) s = 'Motion sensors are blocked.'; else if (eye.state !== 'ok') s = 'Getting ready…';
+  else if (sc.broke) s = 'The scanner could not start.';
+  else if (full && sc.st.sd > .033 && performance.now() - sc.fullAt < 9000) s = 'Almost done. Tilt up until you see the ceiling.'; // a ceiling or door top pins down the scale
+  else if (full) s = 'Whole room seen. Turn the camera off.';
+  else if (sc.speed > 38) s = 'Slow down a little.';
+  else if (sc.st.dark > 1 && sc.pose?.fwd[2] > -.55) s = 'Tilt the phone further down until some floor shows.';
+  else if (sc.st.dark > 1 && sc.st.close) s = 'Too close to see the floor. Step back from the wall a little.';
+  else if ((sc.st.dark > 1 && sc.pose?.fwd[2] > -.2) || sc.pose?.fwd[2] > .05) s = 'Tilt down so some floor shows.';
+  else if (sc.st.need === 'up' && sc.pose?.fwd[2] < .15) s = 'Furniture hides the wall here. Tilt up until the ceiling shows.';
+  else s = 'Turn around slowly. Walking is fine.';
+  if (h.textContent !== s) h.textContent = s; const b = $('.off', scanner); if (b) { b.style.setProperty('--a', Math.round(a * 100) + '%'); b.classList.toggle('full', full); }
+}
+function tally() { const q = $('.stat', scanner); if (q && sc) q.textContent = sc.st.frames ? `${sc.st.frames} views measured, floor in ${sc.st.floor}` : ''; const p = $('.got', scanner); if (!p) return; const n = {}; for (const t of sc.st.tracks) if (t.ok && t.kind === 'floor') { const k = CATALOG[t.type].label; n[k] = (n[k] || 0) + 1; } const c = sc.st.tracks.filter(t => t.kind === 'clutter').length; p.textContent = !Object.keys(n).length && sc.st.seen?.length ? 'Seen so far: ' + sc.st.seen.join(', ') : Object.entries(n).map(([k, v]) => v > 1 ? `${k} ×${v}` : k).concat(c ? [`${c} pile${c > 1 ? 's' : ''} on the floor`] : []).join(', '); }
+
+function paint() {
+  const b = $('.lbot', scanner); if (!b || !sc) return; const off = `<button class="off" data-s="off"><span>Camera off</span></button>`;
+  if (eye.state === 'fail') b.innerHTML = `<p>The scanner did not finish downloading. The first use needs a good connection.</p><div class="row"><button class="btn" data-s="close">Close</button><button class="btn main" data-s="reload">Try again</button></div>`;
+  else if (sc.broke) b.innerHTML = `<p>This browser could not start the scanner. Update iOS, then try again.</p><button class="btn main wide" data-s="close">Close</button>`;
+  else if (sc.camErr) b.innerHTML = `<p>Allow the camera for this site in your browser settings, then try again.</p><div class="row"><button class="btn" data-s="close">Close</button><button class="btn main" data-s="cam">Try again</button></div>`;
+  else if (sc.noMotion) b.innerHTML = `<p>Distances come from the phone’s tilt and turn, so scanning needs motion access. Close Roomshift completely, reopen it, and allow motion when asked. Computers without motion sensors cannot scan.</p><button class="btn main wide" data-s="close">Close</button>`;
+  else if (eye.state === 'loading') b.innerHTML = `<p>Setting up for the first time. About 16 MB, then it is kept on this phone.</p><div class="prog"><i style="width:${eye.p * 100}%"></i></div>${off}`;
+  else { b.innerHTML = `<p class="got" aria-live="polite"></p><p class="stat"></p>${off}`; tally(); } hint();
+}
+function stopLive() { if (!sc) return; sc.done = true; cancelAnimationFrame(sc.raf); removeEventListener('deviceorientation', onTurn); sc.stream?.getTracks().forEach(t => t.stop()); sc.lock?.release?.().catch(() => {}); if (eye) eye.on = null; }
+function closeScan() { mark(false); stopLive(); sc?.brain?.terminate(); sc = null; if (scanner.open) scanner.close(); scanner.innerHTML = ''; }
+const roomKind = it => guessRoom([...it.map(i => i.type), ...it.flatMap(i => (KINDS[i.kind]?.label || '').toLowerCase().split(/\s+/))])?.id || 'living-room';
+const nameRoom = (it, kind = roomKind(it)) => { const b = ROOM[kind]?.name || 'Room'; let n = b, k = 2; while (db.rooms.some(r => r.name === n)) n = `${b} ${k++}`; return n; };
+// What to improve when nobody has asked for anything in particular.
+function autoPlan(r) {
+  const p = parse(''), h = t => r.items.some(i => i.type === t), s = Object.values(r.small || {}).reduce((n, v) => n + v.n, 0);
+  const t = ROOM[r.kind]; if (t) { p.goals = {}; t.aims.forEach((a, i) => p.goals[a] = i ? .5 : 1); } else if (h('fridge') || h('stove') || h('sink')) p.goals = { counter: 1, flow: .5 }; else p.goals = { open: 1, flow: .5 }; if (s > 12) p.goals.storage = .5; return p;
+}
+// Camera off: finish the measurements, build the plan and work out better layouts, with nothing left to press.
+async function cameraOff() {
+  const me = sc; stopLive(); mark('building'); scanner.innerHTML = `<div class="lv"><div class="over" role="status">Scan stopped. Working out the room’s shape, size and furniture…</div></div>`;
+  const { f, part, out, openings, lens, sure, frames = 0, floor = 0 } = await new Promise(ok => { me.finish = ok; me.brain.postMessage({ type: 'finish' }); setTimeout(() => ok({ f: null, part: 0, slow: true }), 90000); });
+  log(`camera off: ${frames} views measured, ${floor} showed floor, ${Math.round(part * 100)}% of the turn` + (f ? `, room ${f.W} x ${f.L} in${f.cuts.length ? `, ${f.cuts.length} cut-out` : ''}, ${out.items.length} pieces, ${out.clutter?.length || 0} clutter patches` : ', no room') + (eye?.ms ? `, ${Math.round(eye.ms)} ms a picture` : ''));
+  if (!f || part < .2) { closeScan(); tab = 'room'; res = null;
+    notice = frames < 3 ? `The scanner only measured ${frames} view${frames === 1 ? '' : 's'}${eye?.mode === 'full' ? '. This phone may be too slow for Full detail, so switch to Light under Scanner details' : ', so it never got going. Hold still for a second at the start, then turn slowly'}.` : floor < 3 ? 'The scanner rarely saw the floor, which it measures from. Hold the phone at chest height, tilt it down a little, and turn on more lights.' : 'That was too short to measure the room. Turn the camera on again and turn around slowly, all the way round, with some floor in view.';
+    return render(); }
+  if (sure) db.lens = db.lens ? db.lens * .6 + lens * .4 : lens; if (f.sd < .06) db.phone = { h: f.camH, sd: Math.max(.035, Math.hypot(f.sd, .03)) }; // remembered, so the next scan starts better informed
+  const r = newRoom({ W: f.W, L: f.L, cuts: f.cuts, poly: f.poly || null, ...openings, small: out.small, clutter: out.clutter || [], items: [], scan: { W: f.W, L: f.L, h: f.camH } }); if (out.items.length) r.items = await settle(r, out.items); r.kind = roomKind(r.items); r.name = nameRoom(r.items, r.kind); r.check = f.guessed || (floor < frames * .3 ? 1 : 0) || (f.sd > .08 ? 1 : 0);
+  db.rooms.push(r); db.cur = r.id; save(); closeScan(); tab = 'room'; res = null; ask = askErr = '';
+  if (r.check) notice = f.guessed ? `${f.guessed > 1 ? `${f.guessed} walls were` : 'One wall was'} hidden behind furniture or never in view, so the size is a best guess. Check it under Correct something, or scan again tilting the phone down so the floor along every wall shows.` : 'The scan was shaky or saw little floor, so the size may be off by more than usual. Check one wall with a tape measure under Correct something; the app learns from it.';
+  else if (r.poly) notice = `The room is not a rectangle, so the plan follows its outline: ${r.poly.length} walls.`;
+  else if (r.cuts.length) notice = 'The room is not a plain rectangle, so a corner has been cut out of the plan. If it is wrong, tap the cut-out to change or delete it.';
+  notice ||= part < .85 ? `Only about ${Math.round(part * 100)}% of the room was seen, so the rest is a guess. A full turn gives a better plan.` : !r.items.length ? 'The room was measured, but no furniture was recognized. More light usually helps.' : '';
+  if (r.items.some(i => !i.locked)) go(autoPlan(r)); else { render(); scrollTo(0, 0); }
+}
+scanner.addEventListener('cancel', e => { e.preventDefault(); if (sc && !sc.done) closeScan(); });
+scanner.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || !sc) return; ({ off: () => eye.state === 'ok' ? cameraOff() : closeScan(), close: closeScan, cam: camera, reload: () => { startEye(); eye.on = onSeen; paint(); } })[b.dataset.s]?.(); });
+addEventListener('pagehide', () => mark(false)); // closed on purpose, not a crash
+document.addEventListener('visibilitychange', () => { if (sc && !sc.done) mark(document.hidden ? false : 'scanning'); if (!document.hidden && sc && !sc.done) { if (sc.stream?.getTracks().some(t => t.readyState === 'ended')) camera(); else $('video', scanner)?.play?.().catch(() => {}); } });
+
+/* ---------- News ---------- */
+let nk = 'all', nState = 'idle', nItems = null;
+const ago = t => { const d = (Date.now() - t) / 864e5; return d < 1 && d > -1 ? 'Today' : d < 2 ? 'Yesterday' : d < 14 ? `${Math.floor(d)} days ago` : new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }); };
+function newsView() {
+  const c = news.cached(), all = nItems || c?.items || news.STARTER, list = all.filter(i => nk === 'all' || i.kind === nk);
+  return `<div class="head"><h1>New in organizing</h1><button class="btn quiet" data-do="news" ${nState === 'load' ? 'disabled' : ''}>${nState === 'load' ? 'Loading…' : 'Refresh'}</button></div>
+    <div class="chips" style="margin-top:0">${[['all', 'Everything'], ['cabinets', 'Cabinets and closets'], ['furniture', 'Furniture'], ['organizing', 'Organizing']].map(([k, t]) => `<button class="chip" data-nk="${k}" aria-pressed="${nk === k}">${t}</button>`).join('')}</div>
+    ${nState === 'fail' ? `<p class="err" role="alert">Could not reach the news feeds. ${c ? 'These are the last stories saved.' : 'These are starter stories.'} Check your connection, then refresh.</p>` : ''}
+    ${list.length ? list.map(i => `<a class="story" href="${esc(i.link)}" target="_blank" rel="noopener noreferrer"><b>${esc(i.title)}</b><span class="mute sm">${esc(i.source)}, ${ago(i.date).replace(/^(Today|Yesterday)/, m => m.toLowerCase())}</span></a>`).join('') : `<p class="mute">Nothing in this group right now. Try Everything.</p>`}`;
+}
+async function loadNews() { if (nState === 'load') return; nState = 'load'; nItems = null; render(); const part = l => { nItems = l; if (tab === 'news') render(); }; try { nItems = (await news.refresh(part)).items; nState = 'ok'; } catch { nItems = null; nState = 'fail'; } if (tab === 'news') render(); }
+
+/* ---------- Books ---------- */
+const COL = ['#1b5e9e', '#8c3b2e', '#2f6b52', '#6b4a86', '#16283b', '#8a5a12', '#28707a', '#9a3d62'];
+let hand = null, bi = 0, dropIn = false;
+let decorSeed = 0, decorStyle = null;
+function decorView() {
+  const r = room(); if (!r) return `<div class="head"><h1>Decor</h1></div><p class="mute">Scan a room first, or look at the sample room. Advice here is sized to your room.</p><button class="power" data-do="on">${CAM}Camera on</button>`;
+  const t = ROOM[r.kind], st = stylesFor(r, decorSeed), pick = STYLES.find(x => x.name === decorStyle) || st[0], tips = advice(r);
+  return `<div class="head"><h1>Decor</h1><button class="btn main" data-do="dshuffle">Shuffle styles</button></div>
+    <p class="mute">${esc(r.name)}${t && t.name !== r.name.replace(/ \d+$/, '') ? `, ${esc(t.name.toLowerCase())}` : ''}. Sizes are worked out from your scan.</p>
+    <div class="styles" role="group" aria-label="Styles that suit this room">${st.map(x => `<button class="style" data-style="${esc(x.name)}" aria-pressed="${x === pick}"><span class="swatch">${x.colors.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${esc(x.name)}</b></button>`).join('')}</div>
+    <section class="book"><h2>${esc(pick.name)}</h2><p class="pal">${pick.colors.map((c, i) => `<span><i style="background:${c}"></i>${['Walls and big pieces, 60%', 'Second color, 30%', 'Accent, 10%', 'Wood or metal', 'Lines and frames'][i]}</span>`).join('')}</p>
+      <p><b>Materials.</b> ${esc(pick.materials)}.</p><p><b>Pieces that say it.</b> ${esc(cap1(pick.pieces))}.</p><p><b>Rule.</b> ${esc(pick.tip)}</p></section>
+    <h2 style="margin-top:26px">For this room</h2><ul class="advice">${tips.map(a => `<li><span class="t">${esc(a.t)}</span><span class="n">${esc(a.n)}</span><span class="w">${esc(a.why)}</span></li>`).join('')}</ul>
+    <p class="mute sm">Not the right kind of room? <button class="btn quiet" data-do="kind">Change room type</button></p>`;
+}
+const cap1 = x => x.charAt(0).toUpperCase() + x.slice(1);
+function booksView() {
+  hand ||= deal(6); const b = hand[bi], kept = db.saved.includes(b.id);
+  const html = `<div class="head"><h1>Books to read</h1><button class="btn main" data-do="shuffle">Shuffle</button></div>
+    <div class="shelf" role="group" aria-label="Books on the shelf">${hand.map((x, i) => `<button class="spine${dropIn ? ' in' : ''}" data-b="${i}" aria-pressed="${i === bi}" aria-label="${esc(x.title)} by ${esc(x.author)}" style="--i:${i};background:${COL[x.id % COL.length]};height:${196 + x.id * 37 % 62}px"><span>${esc(x.title)}</span></button>`).join('')}</div>
+    <section class="book" aria-live="polite"><h2>${esc(b.title)}</h2><p class="mute">${esc(b.author)}, ${TOPIC[b.topic].toLowerCase()}</p><p>${esc(b.why)}</p><div class="row"><button class="btn" data-do="keep">${kept ? 'Remove from list' : 'Save to read'}</button><a class="btn" style="color:inherit;text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://openlibrary.org/search?q=${encodeURIComponent(b.title + ' ' + b.author.split(/ &| and /)[0])}">Find a copy</a></div></section>
+    ${db.saved.length ? `<h2 style="margin-top:30px">Your reading list</h2><ul class="saved">${db.saved.map(i => BOOKS[i]).filter(Boolean).map(x => `<li><span>${esc(x.title)}<small>${esc(x.author)}</small></span><button class="btn quiet" data-unsave="${x.id}" aria-label="Remove ${esc(x.title)}">Remove</button></li>`).join('')}</ul>` : ''}`;
+  dropIn = false; return html;
+}
+
+/* ---------- Wiring ---------- */
+function render() {
+  view.innerHTML = { room: roomView, news: newsView, books: booksView, decor: decorView }[tab]();
+  $$('#tabs button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+}
+const act = {
+  on: () => { if (!db.me && !db.askedH && !db.rooms.some(r => r.scan)) return heightSheet(); notice = ''; render(); cameraOn(); }, auto: () => { ask = askErr = notice = ''; go(autoPlan(room())); }, sample: () => { const s = sample(); db.rooms.push(s); db.cur = s.id; save(); render(); scrollTo(0, 0); },
+  blank: () => { const r = newRoom(); db.rooms.push(r); db.cur = r.id; ask = askErr = ''; save(); render(); sizeSheet(); },
+  rooms: roomsSheet, add: addSheet, kind: kindSheet, dshuffle: () => { decorSeed++; render(); }, dstyle: () => {}, size: sizeSheet, back: () => { run++; res = null; notice = askErr = ''; render(); scrollTo(0, 0); }, retry: () => go(res.plan),
+  use: () => { const o = res.options[res.i]; res = null; undoable('Plan updated to the new layout', r => { r.items = o.items.map(({ added, ...i }) => i); }); scrollTo(0, 0); },
+  copylog: () => { const t = [`Roomshift, ${navigator.userAgent}`, `setting ${MODES[mode()]}, isolated ${self.crossOriginIsolated}, cores ${navigator.hardwareConcurrency}`, ...(db.log || [])].join('\n'); navigator.clipboard?.writeText(t).then(() => toast('Copied. Paste it in a message to whoever is helping.'), () => toast('Copying is blocked here. Take a screenshot instead.')); }, news: loadNews, shuffle: () => { hand = deal(6); bi = 0; dropIn = true; render(); $('[data-do=shuffle]').focus({ preventScroll: true }); }, keep: () => { const id = hand[bi].id; db.saved = db.saved.includes(id) ? db.saved.filter(i => i !== id) : [...db.saved, id]; save(); render(); },
+};
+view.addEventListener('input', e => { if (e.target.id === 'q') ask = e.target.value; });
+view.addEventListener('keydown', e => { if (e.target.id === 'q' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(e.target.value); } });
+view.addEventListener('submit', e => { e.preventDefault(); submit($('#q').value); });
+view.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.do) act[d.do]?.();
+  else if (d.ex) { const q = $('#q'); ask = q.value.trim() ? q.value.trim().replace(/[,.]?$/, ', ') + d.ex.toLowerCase() : d.ex; q.value = ask; }
+  else if (d.drop) { const p = res.plan, c = chips(p)[d.drop]; if (c.key === 'goals') delete p.goals[c.val]; else if (c.key === 'lockAll') p.lockAll = false; else p[c.key] = p[c.key].filter(v => v !== c.val); if (Object.keys(p.goals).length || p.remove.length || p.add.length || p.near.length) go(p); else act.back(); }
+  else if (d.opt) { res.i = +d.opt; $$('.opt').forEach((x, i) => x.setAttribute('aria-pressed', i === res.i)); const y = scrollY; const svg = $('#stagep svg').cloneNode(true); res.show = 'after'; render(); $('#stagep').replaceChildren(svg); svg.getBoundingClientRect(); show('after'); scrollTo(0, y); $$('.opt')[res.i].focus({ preventScroll: true }); }
+  else if (d.show) show(d.show);
+  else if (d.nk) { nk = d.nk; render(); }
+  else if (d.b) { bi = +d.b; render(); $$('.spine')[bi].focus({ preventScroll: true }); }
+  else if (d.mode) { db.mode = d.mode; save(); if (eye) { eye.w?.terminate(); eye = null; } log('setting: ' + MODES[d.mode]); render(); }
+  else if (d.style) { decorStyle = d.style; render(); }
+  else if (d.unsave) { db.saved = db.saved.filter(i => i !== +d.unsave); save(); render(); }
+});
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tab === b.dataset.tab && tab === 'room' && res) act.back(); tab = b.dataset.tab; if (tab === 'books') { hand = deal(6); bi = 0; dropIn = true; } render(); scrollTo(0, 0); if (tab === 'news' && Date.now() - (news.cached()?.at || 0) > 108e5) loadNews(); });
+let lastW = innerWidth; addEventListener('resize', () => { if (innerWidth !== lastW && !drag) { lastW = innerWidth; render(); } });
+render();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+try { if (localStorage.getItem('roomshift.warm')) setTimeout(startEye, 800); } catch { /* private mode */ } // already downloaded: have it ready before the camera goes on
+// your height, typed under Scanner details
+document.addEventListener('change', e => { if (e.target.id !== 'myh') return; const h = readHeight(e.target.value); db.me = h > 48 && h < 90 ? Math.round(h) : 0; save(); log(db.me ? `height set to ${db.me} in` : 'height cleared'); render(); });
