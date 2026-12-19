@@ -3,9 +3,9 @@
 // An item's r is the wall its back faces. room.cuts lists rectangles taken out of the room's corners (L-shaped rooms, alcoves).
 export const cutsOf = room => room.cuts || [];
 import { cat, make, CATALOG } from './catalog.js';
-// Size of one cell of the floor grid, in inches: 6 for ordinary rooms, coarser in big ones so layouts stay quick.
-export let G = 6;
-const cellFor = room => Math.max(6, Math.ceil(Math.max(room.W, room.L) / 80));
+export const G = 6;
+// Cell size of the floor grid: 6 in up to a 300 in room, coarser for bigger ones so the cell count stays near 1,000 (never coarser than 12 in: aisles of 24 in must still show).
+export const cellOf = room => globalThis.__cell || (Math.max(room.W, room.L) <= 300 ? G : Math.max(G + 1, Math.min(12, Math.ceil(Math.sqrt(room.W * room.L / 1000)))));
 const clamp = (v, a, b) => b < a ? (a + b) / 2 : Math.max(a, Math.min(b, v));
 const FRONT = [[0, 1], [-1, 0], [0, -1], [1, 0]];
 export function rect(it) {
@@ -52,69 +52,94 @@ const tucks = (a, b) => TUCK[a.type]?.includes(b.type) ? a : TUCK[b.type]?.inclu
 // Is this chair pushed in under a desk or table?
 export const tucked = (it, items) => items.some(o => o !== it && tucks(it, o) === it && inter(rect(it), rect(o)) > 0);
 
+// Door swings and cut-outs never change while searching, so their cells are painted once per room shape.
+const statics = new WeakMap();
+function base(room) {
+  const g = cellOf(room), key = [room.W, room.L, g, cutsOf(room).map(c => [c.x0, c.y0, c.x1, c.y1]), room.doors.map(d => [d.wall, d.pos, d.width, d.at && [d.at.x, d.at.y, d.at.a, d.at.ox, d.at.oy]])].join('|'), hit = statics.get(room);
+  if (hit && hit.key === key) return hit;
+  const nx = Math.max(1, g > G ? Math.ceil(room.W / g) : Math.floor(room.W / G)), ny = Math.max(1, g > G ? Math.ceil(room.L / g) : Math.floor(room.L / G)), occ = new Uint8Array(nx * ny), b = { key, G: g, nx, ny, occ };
+  for (const c of cutsOf(room)) paint(b, c, 4);
+  for (const d of room.doors) paint(b, zone(room, d, d.width), 2);
+  statics.set(room, b); return b;
+}
+function paint({ G: g, nx, ny, occ }, r, v) {
+  // fine grid: a cell counts as covered when any real part of it is covered. Coarse grid: when its nearest cells are
+  let x0, x1, y0, y1;
+  if (g === G) { x0 = Math.floor((r.x0 + .5) / g); x1 = Math.ceil((r.x1 - .5) / g); y0 = Math.floor((r.y0 + .5) / g); y1 = Math.ceil((r.y1 - .5) / g); }
+  else { x0 = Math.round(r.x0 / g); x1 = Math.round(r.x1 / g); y0 = Math.round(r.y0 / g); y1 = Math.round(r.y1 / g); if (x1 <= x0 && r.x1 - r.x0 > 1) x1 = x0 + 1; if (y1 <= y0 && r.y1 - r.y0 > 1) y1 = y0 + 1; }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(nx, x1); y1 = Math.min(ny, y1);
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) occ[y * nx + x] |= v;
+}
+// Scratch arrays reused between calls (the search is single threaded and nothing holds a grid across calls), so it makes no garbage.
+const pool = {};
+const scratch = (name, T, n, zero = true) => { let a = pool[name]; if (!a || a.length < n) a = pool[name] = new T(n); else if (zero) a.fill(0, 0, n); return a; };
 function grid(room, items) {
-  G = cellFor(room);
-  const nx = Math.max(1, Math.floor(room.W / G)), ny = Math.max(1, Math.floor(room.L / G)), occ = new Uint8Array(nx * ny);
-  const paint = (r, v) => {
-    // a cell counts as covered when any real part of it is covered
-    const x0 = Math.max(0, Math.floor((r.x0 + .5) / G)), x1 = Math.min(nx, Math.ceil((r.x1 - .5) / G));
-    const y0 = Math.max(0, Math.floor((r.y0 + .5) / G)), y1 = Math.min(ny, Math.ceil((r.y1 - .5) / G));
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) occ[y * nx + x] |= v;
-  };
-  for (const c of cutsOf(room)) paint(c, 4);
-  for (const d of room.doors) paint(zone(room, d, d.width), 2);
-  for (const it of items) paint(rect(it), 1);
-  return { nx, ny, occ };
+  const b = base(room), occ = scratch('occ', Uint8Array, b.occ.length, false).subarray(0, b.occ.length), g = { G: b.G, nx: b.nx, ny: b.ny, occ };
+  occ.set(b.occ);
+  for (const it of items) paint(g, rect(it), 1);
+  return g;
 }
 // Biggest rectangle of clear floor (door swing excluded). Strips under 30 in wide count for less.
-function biggest({ nx, ny, occ }) {
+function biggest({ G: g, nx, ny, occ }) {
+  const thin = Math.ceil(30 / g);
   const h = new Int16Array(nx + 1), st = new Int16Array(nx + 2); let best = { score: 0, x0: 0, y0: 0, x1: 0, y1: 0 };
   for (let y = 0; y < ny; y++) {
     let top = 0;
     for (let x = 0; x <= nx; x++) {
       h[x] = x < nx ? (occ[y * nx + x] ? 0 : h[x] + 1) : 0;
       while (top && h[st[top - 1]] >= h[x]) {
-        const hh = h[st[--top]], l = top ? st[top - 1] + 1 : 0, w = x - l, s = w * hh * (Math.min(w, hh) < 5 ? .4 : 1);
+        const hh = h[st[--top]], l = top ? st[top - 1] + 1 : 0, w = x - l, s = w * hh * (Math.min(w, hh) < thin ? .4 : 1);
         if (s > best.score) best = { score: s, x0: l, x1: x, y0: y - hh + 1, y1: y + 1 };
       }
       st[top++] = x;
     }
   }
-  return { score: best.score, x0: best.x0 * G, y0: best.y0 * G, x1: best.x1 * G, y1: best.y1 * G };
+  return { score: best.score, x0: best.x0 * g, y0: best.y0 * g, x1: best.x1 * g, y1: best.y1 * g };
 }
 // Floor a person of the given width (in cells) can walk to from the doors.
-function walk(room, { nx, ny, occ }, b) {
-  const S = new Int32Array((nx + 1) * (ny + 1)), k = nx + 1;
+function walk(room, gr, w) {
+  const b = Math.ceil(w * G / gr.G - 1e-9), S = gr.S ||= prefix(gr);
+  return flood(room, gr, b, S, w);
+}
+function prefix({ nx, ny, occ }) {
+  const k = nx + 1, S = scratch('S', Int32Array, k * (ny + 1));
   for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) S[(y + 1) * k + x + 1] = (occ[y * nx + x] & 5 ? 1 : 0) + S[y * k + x + 1] + S[(y + 1) * k + x] - S[y * k + x];
+  return S;
+}
+function flood(room, { G: g, nx, ny }, b, S, w) {
+  const k = nx + 1;
   const fits = (x, y) => x >= 0 && y >= 0 && x + b <= nx && y + b <= ny && !(S[(y + b) * k + x + b] - S[y * k + x + b] - S[(y + b) * k + x] + S[y * k + x]);
-  const seen = new Uint8Array(nx * ny), out = new Uint8Array(nx * ny), q = [], D = new Int32Array((nx + 1) * (ny + 1));
-  const push = (x, y) => { if (fits(x, y) && !seen[y * nx + x]) { seen[y * nx + x] = 1; q.push(x, y); } };
+  const seen = scratch('seen', Uint8Array, nx * ny), Q = scratch('Q', Int32Array, 2 * nx * ny, false); let m = 0;
+  // seen: 1 = reached, 2 = looked at and too tight, so each cell is tested once
+  const push = (x, y) => { if (x < 0 || y < 0 || x >= nx || y >= ny || seen[y * nx + x]) return; if (fits(x, y)) { seen[y * nx + x] = 1; Q[m++] = x; Q[m++] = y; } else seen[y * nx + x] = 2; };
   for (const d of room.doors) {
     const z = zone(room, d, 12);
-    for (let y = Math.max(0, Math.floor(z.y0 / G) - b + 2); y < z.y1 / G; y++) for (let x = Math.max(0, Math.floor(z.x0 / G) - b + 2); x < z.x1 / G; x++) push(x, y);
+    // seed every block that touches the zone; e = cells in a 12 in strip (2 at 6 in cells)
+    const e = Math.max(1, Math.round(12 / g)), lo = (v, n) => Math.max(0, Math.min(n - b, Math.floor(v / g) - b + e)), hi = (v, n) => Math.min(n - b, Math.ceil(v / g) - 1);
+    for (let y = lo(z.y0, ny); y <= hi(z.y1, ny); y++) for (let x = lo(z.x0, nx); x <= hi(z.x1, nx); x++) push(x, y);
   }
-  if (!room.doors.length) for (let y = 0; y < ny && !q.length; y++) for (let x = 0; x < nx && !q.length; x++) push(x, y);
-  for (let i = 0; i < q.length; i += 2) {
-    const x = q[i], y = q[i + 1];
-    D[y * k + x]++; D[y * k + x + b]--; D[(y + b) * k + x]--; D[(y + b) * k + x + b]++;
-    push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1);
-  }
-  // each reached spot covers a b x b block: stamped with a difference grid, then summed, so big rooms stay quick
-  for (let y = 0; y < ny; y++) { let r = 0; for (let x = 0; x < nx; x++) { r += D[y * k + x]; if (y) D[y * k + x] = D[(y - 1) * k + x] + r; else D[y * k + x] = r; out[y * nx + x] = D[y * k + x] > 0 ? 1 : 0; } }
-  let n = 0; for (const v of out) n += v;
+  if (!room.doors.length) for (let y = 0; y < ny && !m; y++) for (let x = 0; x < nx && !m; x++) push(x, y);
+  for (let i = 0; i < m; i += 2) { const x = Q[i], y = Q[i + 1]; push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1); }
+  // each reached spot stands for a b x b block of floor: add the blocks with a 2-D difference array instead of stamping each one
+  const D = scratch('D', Int32Array, k * (ny + 1)), out = scratch('out' + w, Uint8Array, nx * ny); let n = 0;
+  for (let i = 0; i < m; i += 2) { const x = Q[i], y = Q[i + 1]; D[y * k + x]++; D[y * k + x + b]--; D[(y + b) * k + x]--; D[(y + b) * k + x + b]++; }
+  for (let y = 0; y < ny; y++) for (let x = 0, run = 0; x < nx; x++) { run += D[y * k + x]; if (y) D[y * k + x] = D[(y - 1) * k + x] + run; else D[x] = run; if (D[y * k + x] > 0) { out[y * nx + x] = 1; n++; } }
   return { out, n };
 }
 const reached = (w, g, r) => {
-  const x0 = Math.max(0, Math.floor(r.x0 / G) - 1), x1 = Math.min(g.nx, Math.ceil(r.x1 / G) + 1), y0 = Math.max(0, Math.floor(r.y0 / G) - 1), y1 = Math.min(g.ny, Math.ceil(r.y1 / G) + 1);
+  // about 6 in of margin (one cell at 6 in)
+  const m = Math.max(1, Math.round(6 / g.G));
+  const x0 = Math.max(0, Math.floor(r.x0 / g.G) - m), x1 = Math.min(g.nx, Math.ceil(r.x1 / g.G) + m), y0 = Math.max(0, Math.floor(r.y0 / g.G) - m), y1 = Math.min(g.ny, Math.ceil(r.y1 / g.G) + m);
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (w.out[y * g.nx + x]) return true;
   return false;
 };
 // Share of a zone that is inside the room and not covered by other pieces.
-function clearShare(room, items, it, z) {
+// R (optional) holds each item's rect, in the same order; skip names a type that does not count as blocking.
+function clearShare(room, items, it, z, R, skip) {
   const full = area(z); if (!full) return 1;
   let free = inter(z, { x0: 0, y0: 0, x1: room.W, y1: room.L });
   for (const c of cutsOf(room)) free -= inter(z, c);
-  for (const o of items) if (o !== it && tucks(o, it) !== o) free -= inter(z, rect(o));
+  for (let j = 0; j < items.length; j++) { const o = items[j]; if (o !== it && o.type !== skip && tucks(o, it) !== o) free -= inter(z, R ? R[j] : rect(o)); }
   return clamp(free / full, 0, 1);
 }
 const access = (room, items, it) => { const f = cat(it).front; return f ? clearShare(room, items, it, ahead(it, f)) : 1; };
@@ -128,7 +153,7 @@ const seatsOf = c => c.items.filter(i => cat(i).seat && !c.items.some(t => tucks
 const mirrorR = (r, axis) => axis ? [2, 1, 0, 3][r] : [0, 3, 2, 1][r];
 // Is a straight walk of the given half-width between two points clear of furniture?
 function lineClear(c, a, b, half) {
-  const n = Math.max(2, Math.ceil(dist(a, b) / G)); let ok = 0, all = 0;
+  const n = Math.max(2, Math.ceil(dist(a, b) / cellOf(c.room))); let ok = 0, all = 0;
   for (let t = 0; t <= n; t++) {
     const x = a.x + (b.x - a.x) * t / n, y = a.y + (b.y - a.y) * t / n; all++;
     const z = { x0: x - half, x1: x + half, y0: y - half, y1: y + half };
@@ -197,7 +222,7 @@ const GOAL = {
     const sf = c.items.reduce((v, i) => v + surface(i), 0), st = c.items.reduce((v, i) => v + storage(i), 0);
     return .5 * clamp((sf + st / 3) / (c.A / 144 * .55), 0, 1) + .5 * Math.min(1, GOAL.open(c));
   },
-  open: c => c.big.score * G * G / c.A * 2,
+  open: c => c.big.score * c.g.G * c.g.G / c.A * 2,
   flow: c => c.walk3().n / Math.max(1, c.free),
   counter: c => {
     const s = c.items.filter(i => cat(i).surf >= .35); if (!s.length) return 0;
@@ -224,7 +249,7 @@ const GOAL = {
   },
   sleep: c => {
     const b = c.items.find(i => i.type === 'bed'); if (!b) return 0;
-    const sd = sides(b, 24).map(z => clearShare(c.room, c.items.filter(i => i.type !== 'nightstand'), b, z));
+    const sd = sides(b, 24).map(z => clearShare(c.room, c.items, b, z, null, 'nightstand'));
     const door = c.room.doors.map(d => dist(b, mid(zone(c.room, d, 12)))), win = c.room.windows.some(w => w.wall === b.r && inter(zone(c.room, w, 20), rect(b)));
     return .4 * (sd[0] + sd[1]) / 2 + .3 * (door.length ? band(Math.min(...door), 96, 999, 70) : 1) + .3 * (win ? 0 : 1);
   },
@@ -243,7 +268,7 @@ const PAIR = { nightstand: ['bed'], chair: ['desk', 'dining'], coffee: ['couch']
 
 function context(room, items) {
   const g = grid(room, items); let free = 0; for (const v of g.occ) if (!(v & 5)) free++;
-  let w3, w4; return { room, items, g, free, A: room.W * room.L - cutsOf(room).reduce((s, c) => s + area(c), 0), big: biggest(g), walk2: walk(room, g, Math.round(24 / G)), walk3: () => w3 ||= walk(room, g, Math.round(36 / G)), walk4: () => w4 ||= walk(room, g, Math.round(48 / G)) };
+  let w2, w3, w4; return { room, items, g, free, A: room.W * room.L - cutsOf(room).reduce((s, c) => s + area(c), 0), big: biggest(g), walk2: () => w2 ||= walk(room, g, 4), walk3: () => w3 ||= walk(room, g, 6), walk4: () => w4 ||= walk(room, g, 8) };
 }
 // Lower is better. hard = things that would make the layout unusable.
 export function cost(room, items, plan, orig) {
@@ -258,12 +283,13 @@ export function cost(room, items, plan, orig) {
     }
     for (const cu of cutsOf(room)) { const o = inter(r, cu); if (o > 2) hard += .5 + 3 * o / area(r); }
     for (const d of room.doors) { const o = inter(r, zone(room, d, d.width)); if (o > 4) hard += .6 + 2 * o / area(r); }
-    if (k.front) { const s = clearShare(room, items, it, ahead(it, k.front)); soft += 3 * (1 - s); if (s < .5) hard += .5 - s; }
-    if (it.type === 'bed') { const s = sides(it, 22).map(z => clearShare(room, items.filter(i => i.type !== 'nightstand'), it, z)); const m = Math.max(...s); if (m < .6) hard += .6 - m; }
+    if (k.front) { const s = clearShare(room, items, it, ahead(it, k.front), R); soft += 3 * (1 - s); if (s < .5) hard += .5 - s; }
+    if (it.type === 'bed') { const s = sides(it, 22).map(z => clearShare(room, items, it, z, R, 'nightstand')); const m = Math.max(...s); if (m < .6) hard += .6 - m; }
     if (k.wall) { const b = backGap(room, r, it.r); soft += k.wall * 2.5 * Math.min(b, 36) / 36 + (b > 1 && b < 16 ? k.wall * .5 : 0); }
     for (const e of it.r % 2 ? [r.y0, room.L - r.y1] : [r.x0, room.W - r.x1]) if (k.wall && e > 1 && e < 12) soft += .35; // awkward sliver beside a wall
     if (it.h > 42) for (const w of room.windows) if (inter(r, zone(room, w, 12)) > 4) soft += 1.5;
-    if (!reached(c.walk2, c.g, k.front ? ahead(it, 10) : r)) hard += .7;
+    // whoever a 36 in walker can reach, a 24 in walker can too, so the cheaper test goes first
+    { const z = k.front ? ahead(it, 10) : r; if (!reached(c.walk3(), c.g, z) && !reached(c.walk2(), c.g, z)) hard += .7; }
     const p = PAIR[it.type];
     if (p) {
       let best = 99; for (const o of items) if (p.includes(o.type)) best = Math.min(best, it.type === 'coffee' ? Math.abs(gap(r, rect(o)) - 16) + 40 * (1 - Math.max(0, facing(o, it))) : gap(r, rect(o)) + (it.type === 'chair' ? 30 * (1 - Math.max(0, facing(o, it))) : 0));
@@ -287,7 +313,7 @@ export function cost(room, items, plan, orig) {
 
 function nudge(room, items, rnd) {
   const mv = items.filter(i => !i.locked); if (!mv.length) return;
-  const it = mv[rnd() * mv.length | 0], k = cat(it), p = rnd(), pick = a => a[rnd() * a.length | 0];
+  const big = Math.max(room.W, room.L) > 300 && globalThis.__mv, it = mv[rnd() * mv.length | 0], k = cat(it), p = rnd(), pick = a => a[rnd() * a.length | 0];
   const snap = () => {
     const w = pick(walls(room)); it.r = w.r; const half = it.w / 2, u = rnd(), span = w.b - w.a;
     const pos = u < .2 ? w.a + half : u < .4 ? w.b - half : w.a + half + rnd() * Math.max(0, span - it.w), back = [1, -1, -1, 1][w.r] * it.d / 2;
@@ -304,7 +330,8 @@ function nudge(room, items, rnd) {
       it.x = m.x + f[0] * off + (m.r % 2 ? 0 : sl); it.y = m.y + f[1] * off + (m.r % 2 ? sl : 0);
     }
   } else if (p < .6 && k.wall) snap();
-  else if (p < .85) { const s = rnd() < .5 ? 3 : 18; const ax = rnd() < .5; const v = (rnd() < .5 ? -1 : 1) * s * (1 + (rnd() * 3 | 0)); if (ax) it.x += v; else it.y += v; }
+  else if (p < .66 && big === 1) { it.x = rnd() * room.W; it.y = rnd() * room.L; }
+  else if (p < .85) { const s = (rnd() < .5 ? 3 : 18) * (big ? 1 + rnd() * 2 : 1); const ax = rnd() < .5; const v = (rnd() < .5 ? -1 : 1) * s * (1 + (rnd() * 3 | 0)); if (ax) it.x += v; else it.y += v; }
   else if (p < .93) it.r = rnd() * 4 | 0;
   else if (mv.length > 1) { const o = pick(mv); if (o !== it) { [it.x, o.x] = [o.x, it.x]; [it.y, o.y] = [o.y, it.y]; [it.r, o.r] = [o.r, it.r]; keepIn(room, o); } }
   keepIn(room, it); return it;
@@ -313,7 +340,7 @@ export function random(seed) { let s = seed >>> 0; return () => { s = s + 0x6D2B
 const copy = a => a.map(i => ({ ...i }));
 const breathe = () => new Promise(r => setTimeout(r));
 
-export async function search(room, start, plan, { steps = 4000, seed = 1, orig, cool = .15, hot = 6 } = {}) {
+export async function search(room, start, plan, { steps = 4000, seed = 1, orig, cool = .15, hot = globalThis.__hot || 6 } = {}) {
   const rnd = random(seed); let cur = copy(start), cc = cost(room, cur, plan, orig).total, best = copy(cur), bc = cc, t0 = Date.now();
   for (let i = 0; i < steps; i++) {
     const T = hot * Math.pow(cool / hot, i / steps), nx = copy(cur); nudge(room, nx, rnd); if (rnd() < .15) nudge(room, nx, rnd);
@@ -326,7 +353,7 @@ export async function search(room, start, plan, { steps = 4000, seed = 1, orig, 
 export function metrics(room, items) {
   const c = context(room, items), b = c.big; let used = 0; for (const v of c.g.occ) used += v & 1;
   return {
-    clear: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, sqft: area(b) / 144 }, floor: (c.A - used * G * G) / 144,
+    clear: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, sqft: area(b) / 144 }, floor: (c.A - used * c.g.G * c.g.G) / 144,
     surface: items.reduce((s, i) => s + surface(i), 0), storage: items.reduce((s, i) => s + storage(i), 0),
     walk: c.walk3().n / Math.max(1, c.free),
     goal: Object.fromEntries(Object.keys(GOAL).map(k => [k, clamp(GOAL[k](c), 0, 1)])),
@@ -336,7 +363,7 @@ export function metrics(room, items) {
 export async function settle(room, items) {
   const orig = new Map(items.map(i => [i.id, i])); items = copy(items).map(i => keepIn(room, i));
   const free = items.map(i => ({ ...i, locked: false }));
-  const out = await search(room, free, { goals: {}, effort: 5 }, { steps: 2500, orig, hot: 2 });
+  const out = await search(room, free, { goals: {}, effort: 5 }, { steps: Math.round(2500 * Math.min(1, 8 / items.length) ** 1.2), orig, hot: 2 });
   return out.items.map(i => ({ ...i, locked: orig.get(i.id).locked }));
 }
 const ADD = {
@@ -353,15 +380,18 @@ function setup(room, plan) {
 }
 // Average distance (inches) the pieces sit apart in two layouts of the same room; turning a piece counts as 18.
 const apart = (a, b) => { const m = new Map(b.map(i => [i.id, i])); let s = 0, n = 0; for (const i of a) { const o = m.get(i.id); if (o) { s += dist(i, o) + (i.r !== o.r ? 18 : 0); n++; } } return n ? s / n : 99; };
+// Annealing steps for one search: plenty for a small room, fewer per search as pieces (and so cost per step) grow.
+export const stepsFor = n => n <= 8 ? 4000 : Math.min(4000, Math.max(2000, Math.round(6500 * 8 / n)));
 export async function layouts(room, plan, onStep = () => {}) {
   const { cur, gone, asked, base, orig } = setup(room, plan);
-  const before = metrics(room, cur), now = cost(room, cur, plan, orig), seed = (Math.random() * 1e9) | 0;
-  const steps = base.length > 12 ? 5000 : 4000, out = [];
-  const run = async (b, p, n = steps) => { const a = await search(room, b, p, { steps: n, seed: seed + 1, orig }), c = await search(room, b, p, { steps: n, seed: seed + 2, orig }); return a.total < c.total ? a : c; };
+  const before = metrics(room, cur), now = cost(room, cur, plan, orig), seed = plan.seed ?? (Math.random() * 1e9) | 0;
+  const steps = Math.round(stepsFor(base.length) * (plan.stepScale || 1)), out = [];
+  // small rooms try two seeds per search; with many pieces one search is all that is affordable
+  const run = async (b, p, n = steps) => { const a = await search(room, b, p, { steps: n, seed: seed + 1, orig }); if (base.length > 8) return a; const c = await search(room, b, p, { steps: n, seed: seed + 2, orig }); return a.total < c.total ? a : c; };
   onStep('Trying small changes');
   const easy = await run(base, { ...plan, effort: 1.5, maxMoves: 2 + asked.length }); out.push({ kind: 'easy', title: 'Smallest change', ...easy });
   onStep('Trying a full rearrange');
-  const bold = { ...plan, effort: .35, push: 1.7 }, f1 = await run(base, bold), f2 = await search(room, easy.items, bold, { steps: 2500, seed: seed + 5, orig, hot: 3 });
+  const bold = { ...plan, effort: .35, push: 1.7 }, f1 = await run(base, bold), f2 = await search(room, easy.items, bold, { steps: Math.round(steps * .6), seed: seed + 5, orig, hot: 3 });
   out.push({ kind: 'full', title: 'Full rearrange', ...(f1.total < f2.total ? f1 : f2) });
   const top = Object.entries(plan.goals).sort((a, b) => b[1] - a[1])[0]?.[0];
   if (top && !plan.add?.length && !(plan.remove?.length)) {
@@ -376,7 +406,7 @@ export async function layouts(room, plan, onStep = () => {}) {
     } else if (top === 'open' || top === 'flow' || top === 'light') {
       onStep('Trying it with one less piece'); let best;
       for (const it of base.filter(i => !i.locked && SPARE.includes(i.type)).sort((a, b) => b.w * b.d - a.w * a.d).slice(0, 4)) {
-        const rest = base.filter(i => i !== it), s = await search(room, rest, { ...bold }, { steps: 1500, seed: seed + 4, orig });
+        const rest = base.filter(i => i !== it), s = await search(room, rest, { ...bold }, { steps: Math.round(steps * .4), seed: seed + 4, orig });
         if (!best || s.total < best.s.total) best = { s, it, rest };
       }
       if (best) out.push({ kind: 'less', title: `Take out the ${best.it.name.toLowerCase()}`, ...await run(best.rest, bold) });
@@ -429,9 +459,9 @@ export function rugsFor(room, items) {
 }
 // Another few layouts, one style at a time. Appends to res.options and says whether any are left.
 export async function moreLayouts(room, plan, res, onStep = () => {}, want = 3) {
-  const { cur, gone, asked, base, orig } = setup(room, plan), st = res.more ||= { next: 0, seed: (Math.random() * 1e9) | 0, miss: 0 };
+  const { cur, gone, asked, base, orig } = setup(room, plan), st = res.more ||= { next: 0, seed: plan.seed ?? (Math.random() * 1e9) | 0, miss: 0 };
   const mine = Object.keys(plan.goals), order = STRATS.filter(d => d.need(base, room)).sort((a, b) => Object.keys(b.goals).filter(k => mine.includes(k)).length - Object.keys(a.goals).filter(k => mine.includes(k)).length);
-  const top = Object.entries(plan.goals).sort((a, b) => b[1] - a[1])[0]?.[0], total = order.length + REMIX, added = [], steps = base.length > 12 ? 2400 : 2000, before = res.before || metrics(room, cur);
+  const top = Object.entries(plan.goals).sort((a, b) => b[1] - a[1])[0]?.[0], total = order.length + REMIX, added = [], steps = Math.round(stepsFor(base.length) * .8), before = res.before || metrics(room, cur);
   const lowest = o => o.hard <= Math.max(.02, asked.length ? .02 : cost(room, cur, plan, orig).hard - .01);
   while (added.length < want && st.next < total) {
     const n = st.next++, def = n < order.length ? order[n] : { id: 'remix', title: 'Another take', why: 'A fresh search with the same goals', goals: {}, key: top, push: 1.3, hot: 8 };
