@@ -125,7 +125,7 @@ export function variant(vid) {
   const p = vid.slice(at + 1).split('.'), s = dec(p[0]), m = dec(p[1]), y = dec(p[2]), c = dec(p[3]), sz = i.sz[s], sy = i.sy[y - 1] || '', mt = i.mt[m - 1] || '', cf = i.cf[c];
   if (!sz || !cf || (m && m > i.mt.length) || (y && y > i.sy.length) || (y && m && BAN[sy] && BAN[sy].test(mt))) return null;
   const mods = cf[1], k = i.k, lim = LIM[k.base], num = (a, b) => Math.max(4, Math.round(a + (b || 0))), cw = w => lim ? Math.min(w, Math.max(lim[1], k.w)) : w;
-  const name = cap([sy, mt, k.label.charAt(0) === k.label.charAt(0).toUpperCase() && (sy || mt) ? k.label.charAt(0).toLowerCase() + k.label.slice(1) : k.label].filter(Boolean).join(' ')) + (s ? `, ${sz[0]} in wide` : '') + (cf[0] ? `, ${cf[0]}` : '');
+  const name = cap([sy, mt, /^[A-Z][a-z]/.test(k.label) && (sy || mt) ? k.label.charAt(0).toLowerCase() + k.label.slice(1) : k.label].filter(Boolean).join(' ')) + (s ? `, ${sz[0]} in wide` : '') + (cf[0] ? `, ${cf[0]}` : '');
   const o = { id: vid, kind: id, ...k, label: name, plain: false, variantOf: id, w: cw(num(sz[0], mods.w)), d: num(sz[1], mods.d), h: num(k.h, mods.h), style: sy, material: mt, config: cf[0] };
   if (mods.store != null) o.store = Math.max(k.store || 0, mods.store);
   if (mods.wall != null) o.wall = mods.wall;
@@ -168,6 +168,8 @@ export function searchKinds(query, limit = 40, base) {
   // the rarest word that names a kind picks the candidates; every other word must be in the name or be a choice the kind offers
   let pool = null;
   for (const t of toks) {
+    // plain numbers (widths) never pick the pool: "48" would only find kinds with 48 in the name
+    if (/^\d+$/.test(t)) continue;
     const set = new Set(); for (const [w, l] of P) if (w.startsWith(t)) for (const n of l) set.add(n);
     if (set.size && (!pool || set.size < pool.size)) pool = set;
   }

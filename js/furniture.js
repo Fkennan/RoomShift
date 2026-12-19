@@ -8,10 +8,14 @@ const KINDS = {};
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 // sizes: [name, w, d, h, overrides]; styles: names or [name, overrides]
+// While the extra families load, ids already defined keep their first meaning (the scanner relies on them).
+let keepOld = false;
 function fam(base, noun, sizes, styles = [''], o = {}) {
   for (const [sz, w, d, h, so = {}] of sizes) for (const st of styles) {
     const [sn, stO] = Array.isArray(st) ? st : [st, {}], label = cap((noun ? [sz, sn, noun] : [sn, sn && /^[A-Z][a-z]/.test(sz) ? sz.charAt(0).toLowerCase() + sz.slice(1) : sz]).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim());
-    KINDS[base + ':' + slug(label)] = { label, base, w, d, h, plain: !sn, ...o, ...so, ...stO };
+    const id = base + ':' + slug(label);
+    if (keepOld && KINDS[id]) continue;
+    KINDS[id] = { label, base, w, d, h, plain: !sn, ...o, ...so, ...stO };
   }
 }
 const WOOD = ['', 'wood', 'metal', 'glass'], FIN = ['', 'stainless', 'black', 'white', 'panel-ready'], UPH = ['', 'leather', 'velvet', 'linen', 'performance-fabric'];
@@ -134,6 +138,6 @@ export function findKinds(q, base) {
   return out.sort((a, b) => (b[1].plain - a[1].plain) || a[1].label.length - b[1].label.length);
 }
 // the commercial, medical, outdoor and other families are added the first time something searches or looks up a kind
-bind(KINDS, () => more(fam));
+bind(KINDS, () => { keepOld = true; try { more(fam); } finally { keepOld = false; } });
 export { KINDS };
 export { kindOf, kindCount, variantsOf, variantCount, variant, searchKinds, axesOf, buildId, groups, browse, namedCount, ensure } from './variants.js';
