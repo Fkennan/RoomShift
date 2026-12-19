@@ -198,7 +198,6 @@ function itemSheet(id) {
   $('[data-clut]', sheet).onclick = () => { apply(); sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} moved to the clutter list`, r => { r.clutter = [...(r.clutter || []), clutterOf(it)]; r.items = r.items.filter(i => i.id !== id); floorTally(r); }); };
   $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} deleted`, r => { r.items = r.items.filter(i => i.id !== id); }); };
 }
-const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
 // Clutter on the floor is listed apart from furniture. A wrong call either way is fixed by a tap, and stored in the room.
 const clutterOf = it => { const q = rect(it), a = Math.round((q.x1 - q.x0) * (q.y1 - q.y0)); return { kind: 'other', name: CLUTTER_NAME.other, x0: q.x0, y0: q.y0, x1: q.x1, y1: q.y1, area: a, h: it.h, user: true }; };
 const furnitureOf = q => { const w = Math.max(8, Math.round(q.x1 - q.x0)), d = Math.max(6, Math.round(q.y1 - q.y0)), h = Math.max(q.h || 0, 18), k = kindFor('other', w, d, h), it = make(k || 'other', { x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, w, d, h, r: 0 }); it.name = cat(it).label; it.user = true; return it; };
