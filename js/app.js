@@ -198,6 +198,7 @@ function itemSheet(id) {
   $('[data-clut]', sheet).onclick = () => { apply(); sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} moved to the clutter list`, r => { r.clutter = [...(r.clutter || []), clutterOf(it)]; r.items = r.items.filter(i => i.id !== id); floorTally(r); }); };
   $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} deleted`, r => { r.items = r.items.filter(i => i.id !== id); }); };
 }
+const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
 // Clutter on the floor is listed apart from furniture. A wrong call either way is fixed by a tap, and stored in the room.
 const clutterOf = it => { const q = rect(it), a = Math.round((q.x1 - q.x0) * (q.y1 - q.y0)); return { kind: 'other', name: CLUTTER_NAME.other, x0: q.x0, y0: q.y0, x1: q.x1, y1: q.y1, area: a, h: it.h, user: true }; };
 const furnitureOf = q => { const w = Math.max(8, Math.round(q.x1 - q.x0)), d = Math.max(6, Math.round(q.y1 - q.y0)), h = Math.max(q.h || 0, 18), k = kindFor('other', w, d, h), it = make(k || 'other', { x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, w, d, h, r: 0 }); it.name = cat(it).label; it.user = true; return it; };
@@ -207,11 +208,11 @@ function clutterBlock(r, after) {
   const c = r.clutter || []; if (!c.length) return '';
   const tot = c.reduce((n, q) => n + patchSq(q), 0), sq = v => v < 10 ? v.toFixed(1) : Math.round(v);
   return `<h2>Clutter on the floor</h2><p class="mute sm">${c.length} ${c.length > 1 ? 'piles' : 'pile'}, about ${sq(tot)} sq ft of floor. ${after ? 'These are not part of the layout: clear them first.' : 'Not furniture, so layouts leave them out. Tap one to change it if it is wrong.'}</p>
-    <ul class="clist">${c.map((q, i) => `<li><button data-cl="${i}"><span>${esc(q.name || 'things')}${q.user ? ' <small>(set by you)</small>' : ''}</span><small>${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in${q.h ? `, about ${Math.round(q.h)} in high` : ''}, ${sq(patchSq(q))} sq ft</small></button></li>`).join('')}</ul>`;
+    <ul class="clist">${c.map((q, i) => `<li><button data-cl="${i}"><span>${esc(cap1(q.name || 'things'))}${q.user ? ' <small>(set by you)</small>' : ''}</span><small>${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in${q.h ? `, about ${Math.round(q.h)} in high` : ''}, ${sq(patchSq(q))} sq ft</small></button></li>`).join('')}</ul>`;
 }
 function clutterSheet(i) {
   const r = room(), q = r.clutter[i]; if (!q) return;
-  open(`<form method="dialog"><h2>${esc(q.name || 'Clutter')}</h2><p class="mute sm" style="margin-bottom:14px">${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in on the floor, about ${Math.round(patchSq(q) * 10) / 10} sq ft. The scan took it for things lying on the floor, not for furniture.</p>
+  open(`<form method="dialog"><h2>${esc(cap1(q.name || 'Clutter'))}</h2><p class="mute sm" style="margin-bottom:14px">${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in on the floor, about ${Math.round(patchSq(q) * 10) / 10} sq ft. ${q.user ? 'You marked it as things lying on the floor, not furniture.' : 'The scan took it for things lying on the floor, not for furniture.'}</p>
     <button class="btn main wide" type="button" data-furn>This is furniture</button><button class="btn danger wide" type="button" data-del>Not there. Remove it</button><button class="btn wide" value="ok">Done</button></form>`);
   $('[data-furn]', sheet).onclick = () => { sheet.close(); undoable('Moved to the furniture', r => { const it = furnitureOf(r.clutter[i]); r.clutter.splice(i, 1); r.items.push(it); keepIn(r, it); floorTally(r); }); };
   $('[data-del]', sheet).onclick = () => { sheet.close(); undoable('Clutter removed', r => { r.clutter.splice(i, 1); floorTally(r); }); };
