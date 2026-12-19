@@ -105,6 +105,11 @@ h1 .kind{display:block;font-size:.85rem;font-weight:600;color:var(--mute);letter
 .advice{list-style:none;padding:0;margin:10px 0 18px;display:grid;gap:10px}
 .advice li{display:grid;gap:3px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:10px}
 .advice .t{font-weight:700}.advice .n{font-family:var(--fc);font-size:1.15rem;color:var(--tape);font-weight:700}.advice .w{color:var(--mute);font-size:.9rem;line-height:1.45}
+.keyline i.c{background:repeating-linear-gradient(45deg,#f6e3c0 0 3px,#d9a650 3px 5px);border:1.5px dashed #b97f27}
+.clut .cl{cursor:pointer}.edit .clut .cl:focus-visible rect,.clut .cl:hover rect{stroke:var(--tape);stroke-width:2}
+.clist{list-style:none;padding:0;margin:8px 0 18px;display:grid;gap:8px}
+.clist button{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:48px;padding:10px 14px;text-align:left;background:#fff6e5;border:1.5px dashed #b97f27;border-radius:10px;color:#6a4710;font-weight:650}
+.clist small{font-weight:500;color:#7a5414}
 
 /* how-to guide */
 .howto{margin:-8px 0 8px;min-height:44px}

@@ -1,5 +1,6 @@
 import { CATALOG, make, cat, uid } from './catalog.js';
-import { kindOf, searchKinds, browse, groups, axesOf, buildId, variant, kindCount, namedCount, ensure as growKinds } from './furniture.js';
+import { CLUTTER_NAME } from './classes.js';
+import { kindFor, kindOf, searchKinds, browse, groups, axesOf, buildId, variant, kindCount, namedCount, ensure as growKinds } from './furniture.js';
 import { ROOM, ROOM_TYPES, guessRoom, findRooms } from './rooms.js';
 import { advice, stylesFor, STYLES, feetInches } from './decor.js';
 import { layouts, moreLayouts, metrics, settle, keepIn, cost, rect } from './engine.js';
@@ -79,7 +80,8 @@ function roomView() {
   return `<div class="head"><h1>${esc(r.name)}${ROOM[r.kind] && ROOM[r.kind].name !== r.name.replace(/ \d+$/, '') ? `<small class="kind">${esc(ROOM[r.kind].name)}</small>` : ''}</h1><button class="btn quiet" data-do="rooms">Rooms</button></div>
     <button class="power" data-do="on">${CAM}Camera on</button><button class="btn quiet wide howto" data-do="guide">How to scan</button>${note()}
     ${draw(r, r.items, { px: planPx(), edit: true, sel, clear: r.items.length ? metrics(r, r.items).clear : null })}
-    <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span></p>
+    <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span>${(r.clutter || []).length ? '<span><i class="c"></i>Clutter</span>' : ''}</p>
+    ${clutterBlock(r)}
     ${r.items.length ? `<button class="btn main wide" data-do="auto">Find better layouts</button>` : ''}
     <details class="fix"><summary>Correct something</summary><p class="mute sm">Drag a piece, door or window to move it. Tap it to change its size or delete it.</p><div class="row"><button class="btn" data-do="add">Add piece</button><button class="btn" data-do="size">Room size</button><button class="btn" data-do="kind">Room type</button></div></details>
     ${details()}
@@ -115,7 +117,7 @@ function resultView(r) {
     ${res.done ? '' : `<div class="row" style="margin-bottom:18px"><button class="btn wide" data-do="more" ${res.moreBusy ? 'disabled' : ''}>Show more layouts</button></div>`}${res.moreBusy ? `<p class="mute sm" role="status">${esc(res.moreBusy)}</p>` : ''}
     <table class="nums"><thead><tr><th><span class="vh">Measure</span></th><th>Now</th><th>New</th></tr></thead><tbody>${rowsFor(res.plan).map(k => { const [n, f, v] = ROWS[k], up = v(o.metrics) > v(res.before) * 1.02; return `<tr><td>${n}</td><td>${f(res.before)}</td><td class="${up ? 'up' : ''}">${f(o.metrics)}</td></tr>`; }).join('')}</tbody></table>
     <h2>What to move</h2><ul class="moves">${o.moves.map(m => `<li><label><input type="checkbox"><span>${m.verb} ${/^(Add)$/.test(m.verb) ? '' : 'the '}${esc(m.verb === 'Add' ? m.name : m.name.toLowerCase().replace(/\btv\b/, 'TV'))}${m.text ? `<small>${esc(m.text[0].toUpperCase() + m.text.slice(1))}</small>` : ''}</span></label></li>`).join('')}</ul>
-    ${o.rugs?.length ? `<h2>Rugs</h2><ul class="tips">${o.rugs.map(g => `<li>A ${esc(g.size)} rug under the ${esc(g.label)}.</li>`).join('')}</ul>` : ''}${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
+    ${clutterBlock(r, true)}${o.rugs?.length ? `<h2>Rugs</h2><ul class="tips">${o.rugs.map(g => `<li>A ${esc(g.size)} rug under the ${esc(g.label)}.</li>`).join('')}</ul>` : ''}${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
 ${askBox('Want something else?')}`;
 }
 async function go(plan) {
@@ -141,14 +143,14 @@ function submit(text) {
 let drag = null;
 const toPlan = (svg, e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
 view.addEventListener('pointerdown', e => {
-  const svg = e.target.closest?.('svg.edit'), g = e.target.closest?.('.it,.op,.cut'); if (!svg || !g || (e.button ?? 0) > 0) return;
+  const svg = e.target.closest?.('svg.edit'), g = e.target.closest?.('.it,.op,.cut,.cl'); if (!svg || !g || (e.button ?? 0) > 0) return;
   const r = room(), p = toPlan(svg, e), it = r.items.find(i => i.id === g.dataset.id);
   drag = { svg, g, it, p, x: e.clientX, y: e.clientY, id: e.pointerId, moved: false, before: JSON.stringify(r) }; if (it) { drag.ox = it.x - p.x; drag.oy = it.y - p.y; }
   g.setPointerCapture?.(e.pointerId);
 });
 view.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return; if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
-  if (drag.g.dataset.cut) return; drag.moved = true; const r = room(), p = toPlan(drag.svg, e), it = drag.it;
+  if (drag.g.dataset.cut || drag.g.dataset.cl !== undefined) return; drag.moved = true; const r = room(), p = toPlan(drag.svg, e), it = drag.it;
   if (it) {
     it.x = p.x + drag.ox; it.y = p.y + drag.oy; keepIn(r, it);
     const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; // stick to walls
@@ -165,11 +167,11 @@ const endDrag = e => {
   if (e.type === 'pointercancel') { const i = db.rooms.findIndex(x => x.id === room().id); db.rooms[i] = JSON.parse(d.before); return render(); }
   if (d.moved) { save(); return render(); } openPart(d.g);
 };
-function openPart(g) { if (g.dataset.id) itemSheet(g.dataset.id); else if (g.dataset.cut) cutSheet(+g.dataset.cut); else openingSheet(...g.dataset.op.split(':')); }
+function openPart(g) { if (g.dataset.cl !== undefined) clutterSheet(+g.dataset.cl); else if (g.dataset.id) itemSheet(g.dataset.id); else if (g.dataset.cut) cutSheet(+g.dataset.cut); else openingSheet(...g.dataset.op.split(':')); }
 view.addEventListener('pointerup', endDrag); view.addEventListener('pointercancel', endDrag);
 view.addEventListener('touchmove', e => { if (drag) e.preventDefault(); }, { passive: false });
 view.addEventListener('keydown', e => {
-  const g = e.target.closest?.('.edit .it,.edit .op,.edit .cut'); if (!g) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return openPart(g); }
+  const g = e.target.closest?.('.edit .it,.edit .op,.edit .cut,.edit .cl'); if (!g) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return openPart(g); }
   const v = { ArrowLeft: [-3, 0], ArrowRight: [3, 0], ArrowUp: [0, -3], ArrowDown: [0, 3] }[e.key], it = room().items.find(i => i.id === g.dataset.id);
   if (v && it) { e.preventDefault(); it.x += v[0]; it.y += v[1]; keepIn(room(), it); save(); render(); $(`.it[data-id="${it.id}"]`)?.focus(); }
 });
@@ -185,7 +187,7 @@ function itemSheet(id) {
     <label class="fld"><span>What it is</span><input class="in" name="q" type="search" autocomplete="off" placeholder="${esc(cat(it).label)}" aria-describedby="kinds"></label></div><div class="list kinds" id="kinds" role="listbox" aria-label="Kinds of furniture"></div><input type="hidden" name="type" value="${esc(it.kind || it.type)}">
     <div class="tri">${numIn('w', 'Width (in)', it.w)}${numIn('d', 'Depth (in)', it.d)}${numIn('h', 'Height (in)', it.h)}</div>
     <label class="sw"><input type="checkbox" name="locked" ${it.locked ? 'checked' : ''}><span>Stays put <span class="mute">(layouts will not move it)</span></span></label>
-    <div class="row"><button class="btn" type="button" data-turn>Turn</button><button class="btn main" value="ok">Done</button></div><button class="btn danger wide" type="button" data-del>Delete ${esc(it.name.toLowerCase())}</button></form>`, () => { sel = null; save(); render(); });
+    <div class="row"><button class="btn" type="button" data-turn>Turn</button><button class="btn main" value="ok">Done</button></div><button class="btn wide" type="button" data-clut>Not furniture: it is clutter</button><button class="btn danger wide" type="button" data-del>Delete ${esc(it.name.toLowerCase())}</button></form>`, () => { sel = null; save(); render(); });
   const f = $('form', sheet);
   const pick = id => { const k = kindOf(id), c = k ? { ...CATALOG[k.base], ...k } : CATALOG[id]; if (f.name.value.startsWith(cat(it).label) || !f.name.value.trim()) f.name.value = c.label; f.type.value = id; f.w.value = c.w; f.d.value = c.d; f.h.value = c.h; f.locked.checked = !!c.fixed; f.q.value = ''; f.q.placeholder = c.label; list(); apply(); };
   const list = () => { const q = f.q.value.trim(), m = (q ? searchKinds(q, 40) : searchKinds('', 24, it.type)).map(v => [v.id, v]); $('#kinds', sheet).innerHTML = m.map(([id, k]) => `<button type="button" class="chip" role="option" data-kind="${id}" aria-selected="${id === it.kind}">${esc(k.label)}</button>`).join('') || '<p class="mute sm">Nothing by that name. Try one word, like sofa or desk.</p>'; };
@@ -193,7 +195,26 @@ function itemSheet(id) {
   const apply = () => { const id = f.type.value, k = kindOf(id); it.type = k ? k.base : id; if (k) it.kind = id; else delete it.kind; it.name = f.name.value.trim() || cat(it).label; const back = backWall(r, it); it.w = num(f.w.value, 4, 480, it.w); it.d = num(f.d.value, 4, 480, it.d); it.h = num(f.h.value, 1, 240, it.h); it.locked = f.locked.checked; if (back) toWall(r, it); keepIn(r, it); };
   f.addEventListener('change', apply); f.onsubmit = apply;
   $('[data-turn]', sheet).onclick = () => { apply(); const b = backWall(r, it); it.r = (it.r + 1) % 4; if (b) toWall(r, it); keepIn(r, it); save(); render(); };
+  $('[data-clut]', sheet).onclick = () => { apply(); sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} moved to the clutter list`, r => { r.clutter = [...(r.clutter || []), clutterOf(it)]; r.items = r.items.filter(i => i.id !== id); floorTally(r); }); };
   $('[data-del]', sheet).onclick = () => { sheet.onclose = null; sheet.close(); sel = null; undoable(`${it.name} deleted`, r => { r.items = r.items.filter(i => i.id !== id); }); };
+}
+// Clutter on the floor is listed apart from furniture. A wrong call either way is fixed by a tap, and stored in the room.
+const clutterOf = it => { const q = rect(it), a = Math.round((q.x1 - q.x0) * (q.y1 - q.y0)); return { kind: 'other', name: CLUTTER_NAME.other, x0: q.x0, y0: q.y0, x1: q.x1, y1: q.y1, area: a, h: it.h, user: true }; };
+const furnitureOf = q => { const w = Math.max(8, Math.round(q.x1 - q.x0)), d = Math.max(6, Math.round(q.y1 - q.y0)), h = Math.max(q.h || 0, 18), k = kindFor('other', w, d, h), it = make(k || 'other', { x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, w, d, h, r: 0 }); it.name = cat(it).label; it.user = true; return it; };
+function floorTally(r) { for (const k of Object.keys(r.small || {})) if (k.startsWith('floor ')) delete r.small[k]; r.small ||= {}; for (const q of r.clutter || []) { const s = r.small['floor ' + q.name] ||= { label: q.name, group: 'floor', area: 0, n: 0 }; s.n++; s.area += ((q.x1 - q.x0) * (q.y1 - q.y0)) / 144; } }
+const patchSq = q => (q.x1 - q.x0) * (q.y1 - q.y0) / 144;
+function clutterBlock(r, after) {
+  const c = r.clutter || []; if (!c.length) return '';
+  const tot = c.reduce((n, q) => n + patchSq(q), 0), sq = v => v < 10 ? v.toFixed(1) : Math.round(v);
+  return `<h2>Clutter on the floor</h2><p class="mute sm">${c.length} ${c.length > 1 ? 'piles' : 'pile'}, about ${sq(tot)} sq ft of floor. ${after ? 'These are not part of the layout: clear them first.' : 'Not furniture, so layouts leave them out. Tap one to change it if it is wrong.'}</p>
+    <ul class="clist">${c.map((q, i) => `<li><button data-cl="${i}"><span>${esc(q.name || 'things')}${q.user ? ' <small>(set by you)</small>' : ''}</span><small>${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in${q.h ? `, about ${Math.round(q.h)} in high` : ''}, ${sq(patchSq(q))} sq ft</small></button></li>`).join('')}</ul>`;
+}
+function clutterSheet(i) {
+  const r = room(), q = r.clutter[i]; if (!q) return;
+  open(`<form method="dialog"><h2>${esc(q.name || 'Clutter')}</h2><p class="mute sm" style="margin-bottom:14px">${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in on the floor, about ${Math.round(patchSq(q) * 10) / 10} sq ft. The scan took it for things lying on the floor, not for furniture.</p>
+    <button class="btn main wide" type="button" data-furn>This is furniture</button><button class="btn danger wide" type="button" data-del>Not there. Remove it</button><button class="btn wide" value="ok">Done</button></form>`);
+  $('[data-furn]', sheet).onclick = () => { sheet.close(); undoable('Moved to the furniture', r => { const it = furnitureOf(r.clutter[i]); r.clutter.splice(i, 1); r.items.push(it); keepIn(r, it); floorTally(r); }); };
+  $('[data-del]', sheet).onclick = () => { sheet.close(); undoable('Clutter removed', r => { r.clutter.splice(i, 1); floorTally(r); }); };
 }
 const backWall = (r, it) => { const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; return [it.y - hd, r.W - it.x - hw, r.L - it.y - hd, it.x - hw][it.r] < 2; };
 function toWall(r, it) { if (it.r === 0) it.y = it.d / 2; if (it.r === 1) it.x = r.W - it.d / 2; if (it.r === 2) it.y = r.L - it.d / 2; if (it.r === 3) it.x = it.d / 2; }
@@ -313,7 +334,7 @@ function guideSheet(back) {
     ${sec('Big rooms', `<p>For rooms over about 25 ft, open plans, lobbies and garages, walk instead of turning on the spot.</p>${G_LOOP}<ul><li>Walk a loop about <b>a third of the way in from the walls</b>. Every wall should be no more than 15 to 20 ft away when you face it.</li><li>Face each wall straight on for about a second.</li><li>Get close enough to see the floor line of far walls.</li><li>Cover every corner, alcove and L-shaped part. Walk into it.</li><li>Go a little slower than in a small room.</li><li>Finish where you started if you can. A full loop usually takes 1 to 2 minutes.</li></ul>`)}
     ${sec('Odd shapes', `${G_OFF}<p>Walk into each wing or notch and turn to face its walls. Do not scan it from the doorway.</p>`)}
     ${sec('What hurts accuracy', `<ul><li>Holding the phone at changing heights.</li><li>Tilting up so no floor shows.</li><li>Mirrors and glass walls.</li><li>Very dark rooms.</li><li>Walls fully hidden by furniture. The app guesses those, and tells you when it did.</li><li>People walking through.</li></ul>`)}
-    ${sec('Checking the result', `<ul><li>Measure one wall with a tape and compare it with the plan. If it is off, use <b>Room size</b> under Correct something. The app learns from that.</li><li>If the app says walls were guessed, scan again and face those walls.</li><li>Under <b>Correct something</b>, drag a piece, door or window to move it. Tap a piece to rename it, change what it is, resize it, turn it or delete it. Tap a cut-out corner to change or delete it.</li><li>Hatched patches on the plan are clutter on the floor, not furniture. They are not moved by layouts.</li></ul>`)}
+    ${sec('Checking the result', `<ul><li>Measure one wall with a tape and compare it with the plan. If it is off, use <b>Room size</b> under Correct something. The app learns from that.</li><li>If the app says walls were guessed, scan again and face those walls.</li><li>Under <b>Correct something</b>, drag a piece, door or window to move it. Tap a piece to rename it, change what it is, resize it, turn it or delete it. Tap a cut-out corner to change or delete it.</li><li>Hatched amber patches on the plan, and the <b>Clutter on the floor</b> list under it, are clothes, bags, boxes and other loose things. They are not furniture, so layouts leave them out: clear them first. If the app got one wrong, tap a patch and choose <b>This is furniture</b>, or tap a piece and choose <b>Not furniture: it is clutter</b>. Your change is saved in the room.</li></ul>`)}
     ${sec('What the hints mean', `<dl><dt>Turn around slowly. Walking is fine.</dt><dd>All good. Keep going.</dd><dt>Slow down a little.</dt><dd>You are moving too fast to track. Slow your turn or your walk.</dd><dt>Tilt the phone further down until some floor shows.</dt><dd>The camera sees no floor, so it cannot measure. Aim lower.</dd><dt>Tilt down so some floor shows.</dt><dd>Same thing, a little less urgent.</dd><dt>Too close to see the floor. Step back from the wall a little.</dt><dd>You are so near a wall that the floor line is below the screen. Back up a step.</dd><dt>Furniture hides the wall here. Tilt up until the ceiling shows.</dt><dd>The floor line is blocked, so the app measures from the top of the wall instead.</dd><dt>Almost done. Tilt up until you see the ceiling.</dt><dd>A ceiling or door top helps pin down the scale. Do it once, then finish.</dd><dt>Whole room seen. Turn the camera off.</dt><dd>The ring is full. Tap it.</dd></dl>`)}
     <div class="row gend">${back ? '<button class="btn main" type="button" id="gback">Back</button>' : '<button class="btn main" type="button" id="gback">Got it</button>'}</div></div>`);
   $('#gback', sheet).onclick = () => back ? back() : sheet.close();
@@ -534,6 +555,7 @@ view.addEventListener('submit', e => { e.preventDefault(); submit($('#q').value)
 view.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.do) act[d.do]?.();
+  else if (d.cl !== undefined) clutterSheet(+d.cl);
   else if (d.ex) { const q = $('#q'); ask = q.value.trim() ? q.value.trim().replace(/[,.]?$/, ', ') + d.ex.toLowerCase() : d.ex; q.value = ask; }
   else if (d.drop) { const p = res.plan, c = chips(p)[d.drop]; if (c.key === 'goals') delete p.goals[c.val]; else if (c.key === 'lockAll') p.lockAll = false; else p[c.key] = p[c.key].filter(v => v !== c.val); if (Object.keys(p.goals).length || p.remove.length || p.add.length || p.near.length) go(p); else act.back(); }
   else if (d.opt) { res.i = +d.opt; $$('.opt').forEach((x, i) => x.setAttribute('aria-pressed', i === res.i)); const y = scrollY; const svg = $('#stagep svg').cloneNode(true); res.show = 'after'; render(); $('#stagep').replaceChildren(svg); svg.getBoundingClientRect(); show('after'); scrollTo(0, y); $$('.opt')[res.i].focus({ preventScroll: true }); }

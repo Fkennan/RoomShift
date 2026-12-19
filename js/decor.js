@@ -72,7 +72,7 @@ export function advice(room) {
   const win = (room.windows || []).length, n = Math.max(1, Math.min(6, Math.round(sq / 50)));
   if (!['bath', 'utility', 'industrial', 'storage'].includes(group) || win) out.push({ t: 'Plants', n: `${n} plant${n > 1 ? 's' : ''}`, why: win ? `${win} window${win > 1 ? 's' : ''}: near the glass, fiddle-leaf fig, bird of paradise or olive tree; further in, rubber plant or monstera.` : 'No window found: snake plant, ZZ plant and pothos cope with low light.' });
   if (sq < 110 || ['entry', 'bath'].includes(group)) out.push({ t: 'Mirror', n: win ? 'Across from or beside the window' : 'On the longest wall', why: 'It bounces light back into the room and makes a small room read larger.' });
-  if ((room.clutter || []).length) out.push({ t: 'Things on the floor', n: `${room.clutter.length} pile${room.clutter.length > 1 ? 's' : ''}`, why: 'A lidded hamper, a few wall hooks and a bin by the door keep them off the floor for good.' });
+  if ((room.clutter || []).length) { const cl = room.clutter, ftq = cl.reduce((n, c) => n + (c.x1 - c.x0) * (c.y1 - c.y0), 0) / 144, what = [...new Set(cl.map(c => c.name || 'things'))].slice(0, 3); out.push({ t: 'Things on the floor', n: `${cl.length} pile${cl.length > 1 ? 's' : ''}, about ${ftq < 10 ? ftq.toFixed(1) : Math.round(ftq)} sq ft`, why: `${what.join(', ')} on the floor are not furniture, so the layouts leave them out. A lidded hamper, a few wall hooks and a bin by the door keep them off the floor for good.` }); }
   return out;
 }
 // Styles that suit the room, shuffled with a seed so "Shuffle" brings a new set.
