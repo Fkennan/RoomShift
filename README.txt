@@ -17,18 +17,23 @@ If a scan crashes, the app switches to a lighter setting on its own (it should n
 about a tenth of the memory it did). You can also pick one under
 Scanner details on the Room screen, which also shows a log you can copy and send for help.
 
-0. Optional, once: type your height under Scanner details on the Room screen. It is the best clue to
-   scale when a room has an unusual ceiling height. Correcting one wall with a tape measure teaches
-   the app too.
-1. Tap Camera on. The first time, allow motion and camera.
-2. Hold the phone upright at chest height, tilted down a little so some floor shows. Turn around
-   slowly once. You can walk while you do it. The ring fills as you go.
-3. If it asks, tilt down until floor shows, or tilt up until you see the ceiling until you see the ceiling. Where furniture hides the bottom of a wall, the top
-   of the wall is how it gets measured, and the ceiling also pins down the scale.
-   While you scan, the app collects views and lists what it has seen. Nothing is fitted or shown yet;
-   only a rough hidden guess of the walls is kept, to help follow your movement.
+0. Once: type your height (asked before the first scan, or under Scanner details). It sets how high the
+   phone is held, which makes the biggest difference to accuracy. A "How to scan" button on the Room
+   screen opens the full illustrated guide at any time.
+1. Tap Camera on. The first time, allow motion and camera. Turn the lights on and open curtains.
+2. Hold the phone upright at chest height, the same height all the time, tilted down so the bottom
+   third of the screen shows floor and the line where the walls meet it. Move slowly; turn your whole
+   body. Do not tidy up: clutter is fine, the app tells it apart from furniture.
+   - Normal room: stand near the middle, turn slowly in one full circle, pausing at each wall and corner.
+   - Big room (over about 25 ft, open plan): walk a loop about a third of the way in from the walls,
+     face each wall for a second, walk into every corner, alcove and L-part, go a bit slower and end
+     where you started. About 1 to 2 minutes.
+3. Follow the hint at the top: tilt down until floor shows; step back if you are too close to a wall;
+   tilt up to see the ceiling when furniture hides a wall or when it says almost done. Nothing is
+   fitted or shown yet; only a rough hidden guess of the walls is kept, to help follow your movement.
 4. Tap Camera off. Only then is the room worked out: its shape, size, the phone's height, furniture,
-   doors and windows, then better layouts. This takes a few seconds.
+   clutter, doors and windows, then better layouts. This takes a few seconds. If the app says walls
+   were guessed, scan again facing those walls.
 Nothing else is required. "Correct something" and the request box are there if you want them.
 
 WHAT RUNS WHERE
