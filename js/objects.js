@@ -51,7 +51,7 @@ export class Things {
     });
     // occupied: hit by things more than the floor there was seen clear
     const grp = new Int8Array(N).fill(-1);
-    for (let i = 0; i < N; i++) if (occ[i] >= 1 && occ[i] > .8 * free[i]) { let b = 0; for (let g = 1; g < NG; g++) if (vote[i * NG + g] > vote[i * NG + b]) b = g; grp[i] = b; }
+    for (let i = 0; i < N; i++) if (occ[i] >= 1 && occ[i] > .6 * free[i]) { let b = 0; for (let g = 1; g < NG; g++) if (vote[i * NG + g] > vote[i * NG + b]) b = g; grp[i] = b; }
     // pieces: touching occupied cells of the same kind (clutter may have small gaps)
     const comp = new Int32Array(N).fill(-1), parts = [];
     for (let i = 0; i < N; i++) {
