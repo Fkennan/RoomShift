@@ -5,7 +5,7 @@ export const cutsOf = room => room.cuts || [];
 import { cat, make, CATALOG } from './catalog.js';
 export const G = 6;
 // Cell size of the floor grid: 6 in up to a 300 in room, coarser for bigger ones so the cell count stays near 1,000 (never coarser than 12 in: aisles of 24 in must still show).
-export const cellOf = room => globalThis.__cell || (Math.max(room.W, room.L) <= 300 ? G : Math.max(G + 1, Math.min(12, Math.ceil(Math.sqrt(room.W * room.L / 1000)))));
+export const cellOf = room => (Math.max(room.W, room.L) <= 300 ? G : Math.max(G + 1, Math.min(12, Math.ceil(Math.sqrt(room.W * room.L / 1000)))));
 const clamp = (v, a, b) => b < a ? (a + b) / 2 : Math.max(a, Math.min(b, v));
 const FRONT = [[0, 1], [-1, 0], [0, -1], [1, 0]];
 export function rect(it) {
@@ -313,7 +313,7 @@ export function cost(room, items, plan, orig) {
 
 function nudge(room, items, rnd) {
   const mv = items.filter(i => !i.locked); if (!mv.length) return;
-  const big = Math.max(room.W, room.L) > 300 && globalThis.__mv, it = mv[rnd() * mv.length | 0], k = cat(it), p = rnd(), pick = a => a[rnd() * a.length | 0];
+  const it = mv[rnd() * mv.length | 0], k = cat(it), p = rnd(), pick = a => a[rnd() * a.length | 0];
   const snap = () => {
     const w = pick(walls(room)); it.r = w.r; const half = it.w / 2, u = rnd(), span = w.b - w.a;
     const pos = u < .2 ? w.a + half : u < .4 ? w.b - half : w.a + half + rnd() * Math.max(0, span - it.w), back = [1, -1, -1, 1][w.r] * it.d / 2;
@@ -330,8 +330,7 @@ function nudge(room, items, rnd) {
       it.x = m.x + f[0] * off + (m.r % 2 ? 0 : sl); it.y = m.y + f[1] * off + (m.r % 2 ? sl : 0);
     }
   } else if (p < .6 && k.wall) snap();
-  else if (p < .66 && big === 1) { it.x = rnd() * room.W; it.y = rnd() * room.L; }
-  else if (p < .85) { const s = (rnd() < .5 ? 3 : 18) * (big ? 1 + rnd() * 2 : 1); const ax = rnd() < .5; const v = (rnd() < .5 ? -1 : 1) * s * (1 + (rnd() * 3 | 0)); if (ax) it.x += v; else it.y += v; }
+  else if (p < .85) { const s = (rnd() < .5 ? 3 : 18); const ax = rnd() < .5; const v = (rnd() < .5 ? -1 : 1) * s * (1 + (rnd() * 3 | 0)); if (ax) it.x += v; else it.y += v; }
   else if (p < .93) it.r = rnd() * 4 | 0;
   else if (mv.length > 1) { const o = pick(mv); if (o !== it) { [it.x, o.x] = [o.x, it.x]; [it.y, o.y] = [o.y, it.y]; [it.r, o.r] = [o.r, it.r]; keepIn(room, o); } }
   keepIn(room, it); return it;
@@ -340,7 +339,7 @@ export function random(seed) { let s = seed >>> 0; return () => { s = s + 0x6D2B
 const copy = a => a.map(i => ({ ...i }));
 const breathe = () => new Promise(r => setTimeout(r));
 
-export async function search(room, start, plan, { steps = 4000, seed = 1, orig, cool = .15, hot = globalThis.__hot || 6 } = {}) {
+export async function search(room, start, plan, { steps = 4000, seed = 1, orig, cool = .15, hot = 6 } = {}) {
   const rnd = random(seed); let cur = copy(start), cc = cost(room, cur, plan, orig).total, best = copy(cur), bc = cc, t0 = Date.now();
   for (let i = 0; i < steps; i++) {
     const T = hot * Math.pow(cool / hot, i / steps), nx = copy(cur); nudge(room, nx, rnd); if (rnd() < .15) nudge(room, nx, rnd);
