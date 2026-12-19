@@ -4,8 +4,8 @@
 export const cutsOf = room => room.cuts || [];
 import { cat, make, CATALOG } from './catalog.js';
 export const G = 6;
-// Cell size of the floor grid: 6 in up to a ~300 in room, coarser for bigger ones so the cell count stays near 1,000 (never coarser than 12 in: aisles of 24 in must still show).
-export const cellOf = room => globalThis.__cell || Math.max(G, Math.min(12, Math.ceil(Math.sqrt(room.W * room.L / 1000))));
+// Cell size of the floor grid: 6 in up to a 300 in room, coarser for bigger ones so the cell count stays near 1,000 (never coarser than 12 in: aisles of 24 in must still show).
+export const cellOf = room => globalThis.__cell || (Math.max(room.W, room.L) <= 300 ? G : Math.max(G + 1, Math.min(12, Math.ceil(Math.sqrt(room.W * room.L / 1000)))));
 const clamp = (v, a, b) => b < a ? (a + b) / 2 : Math.max(a, Math.min(b, v));
 const FRONT = [[0, 1], [-1, 0], [0, -1], [1, 0]];
 export function rect(it) {
@@ -81,7 +81,7 @@ function grid(room, items) {
 }
 // Biggest rectangle of clear floor (door swing excluded). Strips under 30 in wide count for less.
 function biggest({ G: g, nx, ny, occ }) {
-  const thin = Math.max(2, Math.round(30 / g));
+  const thin = Math.ceil(30 / g);
   const h = new Int16Array(nx + 1), st = new Int16Array(nx + 2); let best = { score: 0, x0: 0, y0: 0, x1: 0, y1: 0 };
   for (let y = 0; y < ny; y++) {
     let top = 0;
@@ -98,7 +98,7 @@ function biggest({ G: g, nx, ny, occ }) {
 }
 // Floor a person of the given width (in cells) can walk to from the doors.
 function walk(room, gr, w) {
-  const b = gr.G === G ? w : Math.max(2, Math.round(w * G / gr.G)), S = gr.S ||= prefix(gr);
+  const b = Math.ceil(w * G / gr.G - 1e-9), S = gr.S ||= prefix(gr);
   return flood(room, gr, b, S, w);
 }
 function prefix({ nx, ny, occ }) {
@@ -114,7 +114,9 @@ function flood(room, { G: g, nx, ny }, b, S, w) {
   const push = (x, y) => { if (x < 0 || y < 0 || x >= nx || y >= ny || seen[y * nx + x]) return; if (fits(x, y)) { seen[y * nx + x] = 1; Q[m++] = x; Q[m++] = y; } else seen[y * nx + x] = 2; };
   for (const d of room.doors) {
     const z = zone(room, d, 12);
-    for (let y = Math.max(0, Math.floor(z.y0 / g) - b + 2); y < z.y1 / g; y++) for (let x = Math.max(0, Math.floor(z.x0 / g) - b + 2); x < z.x1 / g; x++) push(x, y);
+    // seed every block that touches the zone; e = cells in a 12 in strip (2 at 6 in cells)
+    const e = Math.max(1, Math.round(12 / g)), lo = (v, n) => Math.max(0, Math.min(n - b, Math.floor(v / g) - b + e)), hi = (v, n) => Math.min(n - b, Math.ceil(v / g) - 1);
+    for (let y = lo(z.y0, ny); y <= hi(z.y1, ny); y++) for (let x = lo(z.x0, nx); x <= hi(z.x1, nx); x++) push(x, y);
   }
   if (!room.doors.length) for (let y = 0; y < ny && !m; y++) for (let x = 0; x < nx && !m; x++) push(x, y);
   for (let i = 0; i < m; i += 2) { const x = Q[i], y = Q[i + 1]; push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1); }
@@ -125,7 +127,9 @@ function flood(room, { G: g, nx, ny }, b, S, w) {
   return { out, n };
 }
 const reached = (w, g, r) => {
-  const x0 = Math.max(0, Math.floor(r.x0 / g.G) - 1), x1 = Math.min(g.nx, Math.ceil(r.x1 / g.G) + 1), y0 = Math.max(0, Math.floor(r.y0 / g.G) - 1), y1 = Math.min(g.ny, Math.ceil(r.y1 / g.G) + 1);
+  // about 6 in of margin (one cell at 6 in)
+  const m = Math.max(1, Math.round(6 / g.G));
+  const x0 = Math.max(0, Math.floor(r.x0 / g.G) - m), x1 = Math.min(g.nx, Math.ceil(r.x1 / g.G) + m), y0 = Math.max(0, Math.floor(r.y0 / g.G) - m), y1 = Math.min(g.ny, Math.ceil(r.y1 / g.G) + m);
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (w.out[y * g.nx + x]) return true;
   return false;
 };
@@ -377,7 +381,7 @@ function setup(room, plan) {
 // Average distance (inches) the pieces sit apart in two layouts of the same room; turning a piece counts as 18.
 const apart = (a, b) => { const m = new Map(b.map(i => [i.id, i])); let s = 0, n = 0; for (const i of a) { const o = m.get(i.id); if (o) { s += dist(i, o) + (i.r !== o.r ? 18 : 0); n++; } } return n ? s / n : 99; };
 // Annealing steps for one search: plenty for a small room, fewer per search as pieces (and so cost per step) grow.
-export const stepsFor = n => n <= 8 ? 4000 : Math.max(900, Math.round(4000 * Math.pow(8 / n, 1.4)));
+export const stepsFor = n => n <= 8 ? 4000 : Math.min(4000, Math.max(2000, Math.round(6500 * 8 / n)));
 export async function layouts(room, plan, onStep = () => {}) {
   const { cur, gone, asked, base, orig } = setup(room, plan);
   const before = metrics(room, cur), now = cost(room, cur, plan, orig), seed = plan.seed ?? (Math.random() * 1e9) | 0;
@@ -457,7 +461,7 @@ export function rugsFor(room, items) {
 export async function moreLayouts(room, plan, res, onStep = () => {}, want = 3) {
   const { cur, gone, asked, base, orig } = setup(room, plan), st = res.more ||= { next: 0, seed: plan.seed ?? (Math.random() * 1e9) | 0, miss: 0 };
   const mine = Object.keys(plan.goals), order = STRATS.filter(d => d.need(base, room)).sort((a, b) => Object.keys(b.goals).filter(k => mine.includes(k)).length - Object.keys(a.goals).filter(k => mine.includes(k)).length);
-  const top = Object.entries(plan.goals).sort((a, b) => b[1] - a[1])[0]?.[0], total = order.length + REMIX, added = [], steps = Math.round(stepsFor(base.length) * .55), before = res.before || metrics(room, cur);
+  const top = Object.entries(plan.goals).sort((a, b) => b[1] - a[1])[0]?.[0], total = order.length + REMIX, added = [], steps = Math.round(stepsFor(base.length) * .8), before = res.before || metrics(room, cur);
   const lowest = o => o.hard <= Math.max(.02, asked.length ? .02 : cost(room, cur, plan, orig).hard - .01);
   while (added.length < want && st.next < total) {
     const n = st.next++, def = n < order.length ? order[n] : { id: 'remix', title: 'Another take', why: 'A fresh search with the same goals', goals: {}, key: top, push: 1.3, hot: 8 };

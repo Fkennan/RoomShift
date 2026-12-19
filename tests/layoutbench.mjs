@@ -2,8 +2,8 @@
 // ENGINE=_old.js times another copy of the engine (for before/after runs).
 const { layouts, moreLayouts, random } = await import('../js/' + (process.env.ENGINE || 'engine.js'));
 import { make } from '../js/catalog.js';
-// OLD=1: also rescore every result with js/_old.js (a copy of the original engine) so before/after use the same yardstick.
-const Old = process.env.OLD ? await import('../js/_old.js') : null;
+// Every result is rescored with the current engine on its finest (6 in) grid, so engines with different grids share one yardstick.
+const Y = await import('../js/engine.js');
 const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 const seed = +(process.argv[2] || 7), rnd = random(seed);
 const TYPES = ['bed', 'dresser', 'desk', 'chair', 'couch', 'armchair', 'coffee', 'tv', 'shelf', 'nightstand', 'side', 'dining', 'plant', 'bench', 'wardrobe', 'lamp', 'stool', 'box'];
@@ -21,8 +21,8 @@ const GOALS = [{ open: 1 }, { work: 1, light: .5 }, { social: 1, flow: .5 }];
 const rows = []; let T = 0;
 for (const [name, R] of ROOMS) for (const g of GOALS) {
   const plan = { goals: g }, t0 = cpu(), res = await layouts(R, { ...plan, seed: 11 }), t1 = cpu(), m = await moreLayouts(R, { ...plan, seed: 11 }, res), t2 = cpu();
-  const sc = o => Old ? Old.cost(R, o.items, plan, new Map(R.items.map(i => [i.id, i]))).total : o.total, best = Math.min(...res.options.concat(m.options).map(sc), Infinity), b0 = Math.min(...res.options.map(sc), Infinity);
-  rows.push(`${name.padEnd(18)} ${Object.keys(g)[0].padEnd(7)} layouts ${((t1 - t0) / 1000).toFixed(2).padStart(6)}s  more ${((t2 - t1) / 1000).toFixed(2).padStart(6)}s  opts ${res.options.length}+${m.options.length}  best1 ${b0.toFixed(1)}  bestAll ${best.toFixed(1)}  hard ${Math.min(...res.options.map(o => o.hard)).toFixed(2)}`);
+  const sc = o => { globalThis.__cell = 6; const v = Y.cost(R, o.items, plan, new Map(R.items.map(i => [i.id, i]))).total; globalThis.__cell = 0; return v; }, best = Math.min(...res.options.concat(m.options).map(sc), Infinity), b0 = Math.min(...res.options.map(sc), Infinity);
+  rows.push(`${name.padEnd(18)} ${Object.keys(g)[0].padEnd(7)} layouts ${((t1 - t0) / 1000).toFixed(2).padStart(6)}s  more ${((t2 - t1) / 1000).toFixed(2).padStart(6)}s  opts ${res.options.length}+${m.options.length}  best1 ${b0.toFixed(1)}  bestAll ${best.toFixed(1)}  `);
   T += t2 - t0; console.log(rows[rows.length - 1]);
 }
 console.log('total', (T / 1000).toFixed(1) + 's');
