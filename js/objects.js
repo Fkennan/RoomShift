@@ -41,7 +41,7 @@ export class Things {
         }
         if (I.solid) { if (!o.g && !(I.group === 'clutter' && o.far && o.eB < -3 * RAD)) continue; near = o.g || (1 - hc / 2) / Math.tan(-o.eB); // low clutter running off the bottom of the view still shows where it ends
           far = o.eT !== null && o.eT < -2 * RAD && hc < .92 ? (1 - hc) / Math.tan(-o.eT) : near + C.d * .4 / k; }
-        else { const ha = Math.max(.05, hc - 5 / k); near = o.eB < -3 * RAD ? (1 - ha) / Math.tan(-o.eB) : 0; if (o.g) near = near ? Math.min(near, o.g) : o.g; if (!near) continue; far = o.eT !== null && o.eT < -2 * RAD && hc < .92 ? (1 - hc) / Math.tan(-o.eT) : near + C.d * .5 / k; }
+        else { const ha = Math.max(.05, hc - 5 / k); near = o.eB < -3 * RAD ? (1 - ha) / Math.tan(-o.eB) : 0; if (o.g) { const top = o.eT !== null ? 1 + o.g * Math.tan(o.eT) : hc; near = !near || top > hc * .6 && top < hc * 1.6 ? o.g : Math.min(near, o.g); } if (!near) continue; far = o.eT !== null && o.eT < -2 * RAD && hc < .92 ? (1 - hc) / Math.tan(-o.eT) : near + C.d * .5 / k; }
         if (o.far) far = Math.min(far, o.far); if (near > 9) continue;
         const most = (I.group === 'clutter' ? 40 : 1.2 * Math.max(C.w, C.d)) / k; far = Math.max(near + 2 / k, Math.min(far, near + most));
         const n = Math.max(1, Math.ceil((far - near) * k / (G * .7))), sa = Math.sin(o.az), ca = Math.cos(o.az); let i0 = -1;
