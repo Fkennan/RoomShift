@@ -10,6 +10,7 @@ import { poseFrom, heading, project } from './live.js';
 import { cam } from './path.js';
 import * as news from './news.js';
 import { BOOKS, TOPIC, deal } from './books.js';
+import { ideas, FILTERS } from './ideas.js';
 
 const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet'), scanner = $('#scan');
@@ -83,10 +84,33 @@ function roomView() {
     <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span>${(r.clutter || []).length ? '<span><i class="c"></i>Clutter</span>' : ''}</p>
     ${clutterBlock(r)}
     ${r.items.length ? `<button class="btn main wide" data-do="auto">Find better layouts</button>` : ''}
+    ${ideasBlock(r)}
     <details class="fix"><summary>Correct something</summary><p class="mute sm">Drag a piece, door or window to move it. Tap it to change its size or delete it.</p><div class="row"><button class="btn" data-do="add">Add piece</button><button class="btn" data-do="size">Room size</button><button class="btn" data-do="kind">Room type</button></div></details>
     ${details()}
     ${r.items.length ? askBox('Want something specific?') : ''}`;
 }
+/* ---------- Ideas ---------- */
+let ideaAll = false, ideaKey = '', ideaList = [];
+function ideasBlock(r) {
+  const f = db.ideaFilter || {}, key = JSON.stringify([r, f]);
+  if (key !== ideaKey) { ideaKey = key; try { ideaList = ideas(r, f); } catch (e) { console.error(e); ideaList = []; } }
+  if (!ideaList.length) return '';
+  const shown = ideaAll ? ideaList : ideaList.slice(0, 3);
+  const one = x => `<span class="t">${esc(x.title)}</span><span>${esc(x.text)}</span><span class="w">${esc(x.costLabel)}${x.why ? `. ${esc(x.why)}` : ''}</span>${x.add ? `<span><button class="btn" data-iadd="${esc(x.id)}">Add to plan</button></span>` : ''}`;
+  return `<h2>Ideas for this room</h2><div class="chips" role="group" aria-label="Filter ideas">${FILTERS.map(([k, t]) => `<button class="chip" data-ifilter="${k}" aria-pressed="${!!f[k]}">${t}</button>`).join('')}</div>
+    ${shown.map(p => `<h3>${esc(p.title)}</h3><p class="mute sm">${esc(p.evidence)}</p><ul class="advice">${(ideaAll ? p.ideas : p.ideas.slice(0, 1)).map(x => `<li>${one(x)}</li>`).join('')}</ul>`).join('')}
+    <button class="btn wide" data-imore>${ideaAll ? 'Fewer ideas' : 'More ideas'}</button>`;
+}
+view.addEventListener('click', e => {
+  const b = e.target.closest('[data-ifilter],[data-imore],[data-iadd]'); if (!b) return; const d = b.dataset, y = scrollY;
+  if (d.ifilter) { db.ideaFilter = { ...db.ideaFilter, [d.ifilter]: !db.ideaFilter?.[d.ifilter] }; save(); render(); scrollTo(0, y); }
+  else if (d.imore !== undefined) { ideaAll = !ideaAll; render(); scrollTo(0, y); }
+  else {
+    const x = ideaList.flatMap(p => p.ideas).find(i => i.id === d.iadd); if (!x?.add) return; const { type, ...piece } = x.add;
+    res = null; undoable(`${piece.name} added to the plan`, r => { r.items.push(make(type, piece)); }); scrollTo(0, 0);
+  }
+});
+
 const WHY = { easy: 'Moves as few big pieces as possible', full: 'Everything that can move, might', add: 'One new piece, sized to fit', less: 'Same room, one thing fewer' };
 const pct = v => Math.round(v * 100) + '%', sq = v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' sq ft', cu = v => Math.round(v) + ' cu ft';
 const ROWS = {
@@ -117,7 +141,7 @@ function resultView(r) {
     ${res.done ? '' : `<div class="row" style="margin-bottom:18px"><button class="btn wide" data-do="more" ${res.moreBusy ? 'disabled' : ''}>Show more layouts</button></div>`}${res.moreBusy ? `<p class="mute sm" role="status">${esc(res.moreBusy)}</p>` : ''}
     <table class="nums"><thead><tr><th><span class="vh">Measure</span></th><th>Now</th><th>New</th></tr></thead><tbody>${rowsFor(res.plan).map(k => { const [n, f, v] = ROWS[k], up = v(o.metrics) > v(res.before) * 1.02; return `<tr><td>${n}</td><td>${f(res.before)}</td><td class="${up ? 'up' : ''}">${f(o.metrics)}</td></tr>`; }).join('')}</tbody></table>
     <h2>What to move</h2><ul class="moves">${o.moves.map(m => `<li><label><input type="checkbox"><span>${m.verb} ${/^(Add)$/.test(m.verb) ? '' : 'the '}${esc(m.verb === 'Add' ? m.name : m.name.toLowerCase().replace(/\btv\b/, 'TV'))}${m.text ? `<small>${esc(m.text[0].toUpperCase() + m.text.slice(1))}</small>` : ''}</span></label></li>`).join('')}</ul>
-    ${clutterBlock(r, true)}${o.rugs?.length ? `<h2>Rugs</h2><ul class="tips">${o.rugs.map(g => `<li>A ${esc(g.size)} rug under the ${esc(g.label)}.</li>`).join('')}</ul>` : ''}${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
+    ${clutterBlock(r, true)}${ideasBlock(r)}${o.rugs?.length ? `<h2>Rugs</h2><ul class="tips">${o.rugs.map(g => `<li>A ${esc(g.size)} rug under the ${esc(g.label)}.</li>`).join('')}</ul>` : ''}${tipHtml}<p class="mute sm">“Left” and “right” are as you face that wall. Measure before you lift: scanned sizes are estimates.</p>
 ${askBox('Want something else?')}`;
 }
 async function go(plan) {
