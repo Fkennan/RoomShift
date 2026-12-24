@@ -1,5 +1,5 @@
 // Keeps the app working without a connection. Change VERSION whenever you change a file.
-const VERSION = 'roomshift-12';
+const VERSION = 'roomshift-13';
 const SHELL = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', ...['app', 'books', 'catalog', 'engine', 'news', 'plan', 'prompt', 'live', 'geo', 'path', 'scan', 'brain', 'seg', 'classes', 'objects', 'outline', 'furniture', 'rooms', 'decor', 'furniture-more', 'variants'].map(f => `js/${f}.js`), 'vendor/ort/ort.wasm.min.mjs', 'vendor/ort/ort-wasm-simd-threaded.mjs'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('roomshift-') && n !== VERSION && n !== 'roomshift-models').map(n => caches.delete(n)))).then(() => self.clients.claim())));

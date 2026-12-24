@@ -23,5 +23,5 @@ space". Extras: a Decor tab sized to the scanned room, organizing news, shufflin
 - Changes must make physical sense for a real iPhone in a real room: never read simulator truth or tune to
   the simulator's habits. tests/fuzz.mjs and tests/bench2.mjs define the score and must not be weakened.
 - Never put a `//` comment in the middle of a line that has code after it (it swallows the code).
-- Finn deploys to Netlify and tests on the phone himself.
+- The owner deploys to Netlify and tests on the phone.
 - Never delete user data; never push untested code.
