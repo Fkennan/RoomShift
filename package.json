@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/check.mjs && node tests/fuzz.mjs 6 101",
+    "test": "node tests/check.mjs && node tests/recognise.mjs && node tests/fuzz.mjs 6 101",
     "bench:small": "node tests/fuzz.mjs 12 21",
     "bench:normal": "node tests/fuzz.mjs 12 31"
   }

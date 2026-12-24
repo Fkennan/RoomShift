@@ -10,6 +10,7 @@ import { poseFrom, heading, project } from './live.js';
 import { cam } from './path.js';
 import * as news from './news.js';
 import { BOOKS, TOPIC, deal } from './books.js';
+import { Shots, nameRoom as nameThings, stopNaming, answer, askBlock } from './naming.js';
 
 const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet'), scanner = $('#scan');
@@ -79,6 +80,7 @@ function roomView() {
   if (res) return resultView(r);
   return `<div class="head"><h1>${esc(r.name)}${ROOM[r.kind] && ROOM[r.kind].name !== r.name.replace(/ \d+$/, '') ? `<small class="kind">${esc(ROOM[r.kind].name)}</small>` : ''}</h1><button class="btn quiet" data-do="rooms">Rooms</button></div>
     <button class="power" data-do="on">${CAM}Camera on</button><button class="btn quiet wide howto" data-do="guide">How to scan</button>${note()}
+    ${askBlock(r, pictures)}
     ${draw(r, r.items, { px: planPx(), edit: true, sel, clear: r.items.length ? metrics(r, r.items).clear : null })}
     <p class="keyline"><span>${feet(r.W)} × ${feet(r.L)}</span><span><i></i>Can move</span><span><i class="f"></i>Stays put</span>${(r.clutter || []).length ? '<span><i class="c"></i>Clutter</span>' : ''}</p>
     ${clutterBlock(r)}
@@ -104,7 +106,7 @@ function headline(o) {
   return '';
 }
 function resultView(r) {
-  const back = `<button class="back" data-do="back">‹ Back to the room</button>${note()}`;
+  const back = `<button class="back" data-do="back">‹ Back to the room</button>${note()}${askBlock(r, pictures)}`;
   if (res.busy) return `${back}<div class="busy" role="status">${draw(r, r.items, { px: planPx() * .7 })}<h2 id="step">${esc(res.busy)}</h2></div>`;
   const ch = chips(res.plan), understood = `<div class="chips" aria-label="What the app understood">${ch.map((c, i) => `<button class="chip x" data-drop="${i}" aria-label="${esc(c.text)}. Remove">${esc(c.text)}</button>`).join('')}</div>`, t = tips(r, res.plan), tipHtml = t.length ? `<h2>Without moving furniture</h2><ul class="tips">${t.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
   if (!res.options.length) return `${back}<h1>No better layout found</h1>${understood}<p>${res.plan.add.length ? 'That piece does not fit without blocking a door, a drawer or a walkway.' : res.blocked ? 'These pieces overlap or block each other however they are arranged. Check their sizes, or try taking one out.' : 'For this goal, your current layout is already about as good as these pieces allow.'} Unlocking a piece or adding “get rid of the…” to your request gives the planner more to work with.</p><p style="margin:16px 0 26px"><button class="btn" data-do="retry">Search again</button></p>${tipHtml}${askBox('Want something else?')}`;
@@ -352,13 +354,13 @@ function heightSheet() {
   $('#hguide', sheet).onclick = () => { const v = $('#h1', sheet).value; guideSheet(() => { heightSheet(); $('#h1', sheet).value = v; }); };
 }
 function cameraOn() {
-  mark('starting'); log(`camera on (${mode()})`);
+  stopNaming(); mark('starting'); log(`camera on (${mode()})`);
   // iPhone only shows the motion prompt straight after a tap, so ask before anything else
   const motion = typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission ? DeviceOrientationEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
   startEye(); goLive(motion);
 }
 async function goLive(motion) {
-  const me = sc = { pose: null, log: [], speed: 0, st: { tracks: [], around: 0, dark: 0, sd: 1 }, n: 0, held: null };
+  const me = sc = { pose: null, log: [], speed: 0, st: { tracks: [], around: 0, dark: 0, sd: 1 }, n: 0, held: null, shots: new Shots() };
   scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" hidden aria-hidden="true"></div></div><div class="lbot"></div></div>`;
   if (!scanner.open) scanner.showModal(); paint();
   me.brain = new Worker(new URL('./brain.js', import.meta.url), { type: 'module' }); me.brain.onmessage = e => onBrain(me, e.data); me.brain.onerror = e => { log('scan maths did not start: ' + e.message); if (sc === me) { me.broke = true; paint(); } };
@@ -410,7 +412,7 @@ function onBrain(me, d) {
   if (sc !== me) return;
   if (d.type === 'job' && me.held && !me.done) {
     const { W, H } = me.held; me.held = null;
-    if (d.kind === 'measure') { me.job = d.id; me.dim = [W, H]; me.sent = performance.now(); eye.busy = true; const [a, b] = SIZE[eye.mode], [w, h] = H >= W ? [a, b] : [b, a], px = shot(heldC, w, h).buffer; eye.w.postMessage({ type: 'measure', id: d.id, px, w, h }, [px]); }
+    if (d.kind === 'measure') { me.job = d.id; me.shots.add(d.id, heldC); me.dim = [W, H]; me.sent = performance.now(); eye.busy = true; const [a, b] = SIZE[eye.mode], [w, h] = H >= W ? [a, b] : [b, a], px = shot(heldC, w, h).buffer; eye.w.postMessage({ type: 'measure', id: d.id, px, w, h }, [px]); }
   }
   if (d.type === 'here') me.st.stand = d.stand;
   if (d.type === 'state' && d.flip && !me.flipped) { // the picture is upside down compared with the motion sensors: turn it and start over
@@ -480,7 +482,7 @@ function autoPlan(r) {
 // Camera off: finish the measurements, build the plan and work out better layouts, with nothing left to press.
 async function cameraOff() {
   const me = sc; stopLive(); mark('building'); scanner.innerHTML = `<div class="lv"><div class="over" role="status">Scan stopped. Working out the room’s shape, size and furniture…</div></div>`;
-  const { f, part, out, openings, lens, sure, frames = 0, floor = 0 } = await new Promise(ok => { me.finish = ok; me.brain.postMessage({ type: 'finish' }); setTimeout(() => ok({ f: null, part: 0, slow: true }), 90000); });
+  const { f, part, out, targets, openings, lens, sure, frames = 0, floor = 0 } = await new Promise(ok => { me.finish = ok; me.brain.postMessage({ type: 'finish' }); setTimeout(() => ok({ f: null, part: 0, slow: true }), 90000); });
   log(`camera off: ${frames} views measured, ${floor} showed floor, ${Math.round(part * 100)}% of the turn` + (f ? `, room ${f.W} x ${f.L} in${f.cuts.length ? `, ${f.cuts.length} cut-out` : ''}, ${out.items.length} pieces, ${out.clutter?.length || 0} clutter patches` : ', no room') + (eye?.ms ? `, ${Math.round(eye.ms)} ms a picture` : ''));
   if (!f || part < .2) { closeScan(); tab = 'room'; res = null;
     notice = frames < 3 ? `The scanner only measured ${frames} view${frames === 1 ? '' : 's'}${eye?.mode === 'full' ? '. This phone may be too slow for Full detail, so switch to Light under Scanner details' : ', so it never got going. Hold still for a second at the start, then turn slowly'}.` : floor < 3 ? 'The scanner rarely saw the floor, which it measures from. Hold the phone at chest height, tilt it down a little, and turn on more lights.' : 'That was too short to measure the room. Turn the camera on again and turn around slowly, all the way round, with some floor in view.';
@@ -493,6 +495,20 @@ async function cameraOff() {
   else if (r.cuts.length) notice = 'The room is not a plain rectangle, so a corner has been cut out of the plan. If it is wrong, tap the cut-out to change or delete it.';
   notice ||= part < .85 ? `Only about ${Math.round(part * 100)}% of the room was seen, so the rest is a guess. A full turn gives a better plan.` : !r.items.length ? 'The room was measured, but no furniture was recognized. More light usually helps.' : '';
   if (r.items.some(i => !i.locked)) go(autoPlan(r)); else { render(); scrollTo(0, 0); }
+  nameScan(r, targets, me.shots);
+}
+/* ---------- Naming what was found (after the camera is off) ---------- */
+const pictures = new Map();
+function nameScan(r, targets, shots) {
+  if (eye) { eye.w?.terminate(); eye = null; } // the scanner's model is let go first, so the two never share memory
+  nameThings(r, targets, shots, { db, save, render: renamed, toast, log, pictures, worker: () => new Worker(new URL('./recognise.js', import.meta.url), { type: 'module' }) });
+}
+// layouts hold copies of the pieces, so they are planned again when names change
+const renamed = () => res?.plan ? go(res.plan) : render();
+function otherSheet(key) {
+  const r = room();
+  open(`<form method="dialog"><h2>What is this?</h2><label class="fld"><span>Name</span><input class="in" name="what" maxlength="28" autocomplete="off"></label><button class="btn main wide" value="ok">Done</button></form>`);
+  const f = $('form', sheet); f.onsubmit = () => { answer(db, r, key, f.elements.what.value); save(); renamed(); };
 }
 scanner.addEventListener('cancel', e => { e.preventDefault(); if (sc && !sc.done) closeScan(); });
 scanner.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || !sc) return; ({ off: () => eye.state === 'ok' ? cameraOff() : closeScan(), close: closeScan, cam: camera, reload: () => { startEye(); eye.on = onSeen; paint(); } })[b.dataset.s]?.(); });
@@ -556,6 +572,8 @@ view.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.do) act[d.do]?.();
   else if (d.cl !== undefined) clutterSheet(+d.cl);
+  else if (d.say !== undefined) { answer(db, room(), +d.say, d.name); save(); renamed(); }
+  else if (d.other !== undefined) otherSheet(+d.other);
   else if (d.ex) { const q = $('#q'); ask = q.value.trim() ? q.value.trim().replace(/[,.]?$/, ', ') + d.ex.toLowerCase() : d.ex; q.value = ask; }
   else if (d.drop) { const p = res.plan, c = chips(p)[d.drop]; if (c.key === 'goals') delete p.goals[c.val]; else if (c.key === 'lockAll') p.lockAll = false; else p[c.key] = p[c.key].filter(v => v !== c.val); if (Object.keys(p.goals).length || p.remove.length || p.add.length || p.near.length) go(p); else act.back(); }
   else if (d.opt) { res.i = +d.opt; $$('.opt').forEach((x, i) => x.setAttribute('aria-pressed', i === res.i)); const y = scrollY; const svg = $('#stagep svg').cloneNode(true); res.show = 'after'; render(); $('#stagep').replaceChildren(svg); svg.getBoundingClientRect(); show('after'); scrollTo(0, y); $$('.opt')[res.i].focus({ preventScroll: true }); }

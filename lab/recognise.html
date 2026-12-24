@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Naming lab</title>
+<style>body{font:15px system-ui,sans-serif;margin:16px;max-width:720px}img{max-width:160px;max-height:160px;vertical-align:top;margin-right:12px}textarea{width:100%}pre{white-space:pre-wrap;background:#f2f2f2;padding:8px}</style>
+</head>
+<body>
+<h1>Naming lab</h1>
+<p>Loads the real naming model in this browser. Real accuracy is unverified until photos have been run here. Pictures stay on this device.</p>
+<p><label>Model <select id="tier"><option value="main">main (TinyCLIP 39M, about 85 MB)</option><option value="small">small (TinyCLIP 8M, about 24 MB)</option></select></label></p>
+<p><input type="file" id="file" accept="image/*" multiple></p>
+<p><textarea id="urls" rows="4" placeholder="Image URLs, one per line (the host must allow cross-origin reads)"></textarea><button id="go">Name these</button></p>
+<p id="status" role="status"></p>
+<div id="out"></div>
+<h2>JSON</h2>
+<pre id="json"></pre>
+<script type="module">
+const $ = s => document.querySelector(s), status = t => { $('#status').textContent = t; };
+let worker = null, queue = Promise.resolve();
+function ask(msg, transfer) {
+  worker ||= new Worker(new URL('../js/recognise.js', import.meta.url), { type: 'module' });
+  return new Promise((ok, no) => {
+    const fail = text => { worker.terminate(); worker = null; no(new Error(text)); };
+    worker.onerror = e => fail(e.message || 'worker failed');
+    worker.onmessage = ({ data: d }) => { if (d.type === 'progress') status(`${d.stage} ${Math.round(d.p * 100)}%`); else if (d.type === 'fail') fail(d.text); else ok(d); };
+    worker.postMessage(msg, transfer);
+  });
+}
+async function memory() {
+  try { if (performance.measureUserAgentSpecificMemory && crossOriginIsolated) return { bytes: (await performance.measureUserAgentSpecificMemory()).bytes, from: 'whole page and workers' }; } catch { /* not allowed here */ }
+  return performance.memory ? { bytes: performance.memory.usedJSHeapSize, from: 'page heap only, the model is not counted' } : null;
+}
+async function pixels(src) {
+  const blob = typeof src === 'string' ? await (await fetch(src)).blob() : src, pic = await createImageBitmap(blob), k = Math.min(1, 1024 / Math.max(pic.width, pic.height)), w = Math.round(pic.width * k), h = Math.round(pic.height * k);
+  const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(pic, 0, 0, w, h); pic.close();
+  return { px: g.getImageData(0, 0, w, h).data, w, h, url: URL.createObjectURL(blob) };
+}
+async function run(sources, tier) {
+  const results = [];
+  for (const [i, src] of sources.entries()) {
+    const name = typeof src === 'string' ? src : src.name;
+    try {
+      const { url, ...crop } = await pixels(src), t0 = performance.now();
+      const d = await ask({ type: 'start', tier, threads: 1, top: 5, targets: [{ ref: i, type: 'seen', outdoors: true, crops: [crop] }] }, [crop.px.buffer]);
+      const r = d.results[0], row = { image: name, level: r.level, top: r.choices.map(c => ({ name: c.name, p: c.p })), ms: Math.round(performance.now() - t0), loadMs: d.loadMs, memory: await memory() };
+      results.push(row);
+      const div = document.createElement('div'), img = Object.assign(new Image(), { src: url, alt: '' }), pre = document.createElement('pre'); pre.textContent = `${name}\n${row.level}\n${row.top.map(t => `${(t.p * 100).toFixed(1)}%  ${t.name}`).join('\n')}\n${row.ms} ms (model ready after ${row.loadMs} ms)${row.memory ? `\n${Math.round(row.memory.bytes / 1e6)} MB, ${row.memory.from}` : ''}`; div.append(img, pre); $('#out').append(div);
+    } catch (e) { results.push({ image: name, error: String(e.message || e) }); }
+    $('#json').textContent = JSON.stringify(results, null, 1);
+  }
+  status('done'); return results;
+}
+// for the manager: await testRecognise(['photo.jpg', ...]) -> JSON
+window.testRecognise = (urls, tier = $('#tier').value) => queue = queue.catch(() => {}).then(() => run(urls, tier));
+$('#go').onclick = () => window.testRecognise($('#urls').value.split('\n').map(s => s.trim()).filter(Boolean));
+$('#file').onchange = e => window.testRecognise([...e.target.files]);
+</script>
+</body>
+</html>
