@@ -109,6 +109,7 @@ function effects(fx, P, R, seg0, rnd) {
   let gain = 1;
   const gray = (t, w, h) => {
     R.now = t; let g;
+    if (process.env.CLEAN === 'grey') return P.gray(t, w, h);
     if (fx.lowres) { const sw = w * fx.lowres | 0, sh = h * fx.lowres | 0, s = P.gray(t, sw, sh); g = new Uint8ClampedArray(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const u = Math.max(0, Math.min(sw - 1.001, (x + .5) / w * sw - .5)), v = Math.max(0, Math.min(sh - 1.001, (y + .5) / h * sh - .5)), i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * sw + i; g[y * w + x] = (s[k] * (1 - a) + s[k + 1] * a) * (1 - b) + (s[k + sw] * (1 - a) + s[k + sw + 1] * a) * b; } }
     else g = P.gray(t, w, h);
     if (fx.blur) { const n = fx.blur, o = g.slice(); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let i = -n; i <= n; i++) s += o[y * w + Math.max(0, Math.min(w - 1, x + i))]; g[y * w + x] = s / (2 * n + 1); } }
@@ -150,7 +151,7 @@ const SC = [
 ];
 
 function run(n, seed) {
-  const [name, make, fx] = SC[n], R = make(seed + n * 100), mode = ['walk', 'still', 'drift'][(seed + n) % 3], rnd = random(seed * 733 + n * 17 + 1);
+  const [name, make, fx0] = SC[n], fx = process.env.CLEAN === 'all' ? {} : fx0, R = make(seed + n * 100), mode = ['walk', 'still', 'drift'][(seed + n) % 3], rnd = random(seed * 733 + n * 17 + 1);
   const o = { n, name, seed, mode, W: R.W, L: R.L, outdoor: !!R.outdoor, nItems: R.items.length, nClut: R.clutter.length };
   try {
     const P = person(R, mode, seed + n * 100), seg0 = segOf(P, R, random(seed * 7 + n)), fxd = effects(fx, P, R, seg0, rnd);
@@ -163,6 +164,9 @@ function run(n, seed) {
     const out = s.things.result(), op = s.fit.openings();
     o.err = Math.min(Math.max(Math.abs(f.W / R.W - 1), Math.abs(f.L / R.L - 1)), Math.max(Math.abs(f.W / R.L - 1), Math.abs(f.L / R.W - 1))); o.fw = f.W; o.fl = f.L;
     for (const k in SCORE) SCORE[k] = 0; score(R, f, P.camH / f.camH, out, E); o.sc = { ...SCORE };
+    if (process.env.DBG3) { const V = s.place.views, sh = (k, t) => (V.filter(v => v[k] > t).length / V.length).toFixed(2); console.log('sky', sh('sky', .03), 'ground', sh('ground', .25), 'green', sh('green', .06), 'ceil', sh('ceil', .05), 'pane', sh('pane', .25), 'inside', sh('inside', .1), JSON.stringify(Q.edges)); console.log('items', out.items.map(i => `${i.type} ${i.w}x${i.d}x${i.h}@${i.x|0},${i.y|0}`).join(' | '), '\ntrue', R.items.map(i => `${i.type}@${i.x|0},${i.y|0}`).join(' '), R.W, R.L, f.W, f.L); }
+    if (process.env.DBG2) { const sn = Math.sin(f.th), cs = Math.cos(f.th); s.fit.frames.forEach((r, i) => { const far = r.pts.map(p => { const x = r.pos[0] + p.x * (p.base ? 1 : r.s), y = r.pos[1] + p.y * (p.base ? 1 : r.s), P = x * sn + y * cs, Q = x * cs - y * sn; return [P, Q, -P, -Q].map((v, k) => v > 2.2 ? k : -1).filter(k => k >= 0)[0]; }).filter(k => k !== undefined); console.log(i, "pos", r.pos.map(v => v.toFixed(1)).join(), "pts", r.pts.length, "far", far.length, far.slice(0,3).join(""), "base", r.base.length, "top", r.ceil.length, "ch", r.changes.toFixed(0), r.ok ? "" : "nofloor"); }); }
+    if (process.env.DBG) console.log('d', f.d.map(v => v.toFixed(1)).join(' '), 'camH', f.camH.toFixed(0), P.camH.toFixed(0), 'guessed', f.guessed, 'views', s.fit.frames.length, 'ok', s.fit.frames.filter(r => r.ok).length, 'noisy', s.fit.frames.filter(r => r.noisy).length, 'changes', s.fit.frames.map(r => r.changes.toFixed(0)).join(' '), 'poly', !!f.poly, 'true', R.W, R.L);
     o.items = out.items.length; o.types = out.items.map(i => i.outdoor || i.type); o.doors = R.doors.length; o.fdoors = op.doors.length;
   } catch (e) { o.crash = String(e.stack || e).split('\n').slice(0, 3).join(' | '); }
   return o;

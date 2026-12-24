@@ -5,9 +5,10 @@ import { RoomFit, fill } from './geo.js';
 import { Things } from './objects.js';
 import { outline, outsideRects } from './outline.js';
 import { rect } from './engine.js';
+import { Place } from './place.js';
 const turn = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.fwd.reduce((s, v, i) => s + v * b.fwd[i], 0)))) * 57.3;
 export class Scan {
-  constructor({ height, lens } = {}) { this.path = new Path(lens); this.fit = new RoomFit(height); this.things = new Things(); this.rec = null; this.pend = []; this.walking = true; this.dark = 0; this.at = 0; }
+  constructor({ height, lens } = {}) { this.path = new Path(lens); this.fit = new RoomFit(height); this.things = new Things(); this.rec = null; this.pend = []; this.walking = true; this.dark = 0; this.at = 0; this.place = new Place(); }
   see(gray, w, h, pose) { this.gray = [gray, w, h]; this.pose = pose; this.at++; const k = this.path.key; if (!k) return; this.rec = this.path.step(gray, w, h, pose);
     if (turn(pose, k.pose) > 7 || this.path.alive < .6) { const rec = this.rec, n = this.path.begin(gray, w, h, pose); n.before = rec; n.relay = true; this.rec = { key: n, pose, pts: [] }; } } // fresh points between measurements
   // Worth labelling now? When the view has turned or the phone has moved since the last labelled view. Holding still
@@ -18,17 +19,17 @@ export class Scan {
     return this.at - k.at > 25 && turn(this.pose, k.pose) > 3; // a slow drift still adds a view now and then
   }
   take() {
-    if (!this.due) return null; const rec = this.rec, key = this.path.begin(...this.gray, this.pose); key.before = rec; key.walking = this.walking; key.at = this.at;
+    if (!this.due) return null; this.place.light(this.gray[0]); const rec = this.rec, key = this.path.begin(...this.gray, this.pose); key.before = rec; key.walking = this.walking; key.at = this.at;
     this.rec = { key, pose: this.pose, pts: [] }; this.main = key; this.renew = false; this.pend.push(key); return { kind: 'measure', key, pose: this.pose };
   }
   drop(job) { if (job?.kind === 'measure') { this.pend = this.pend.filter(k => k !== job.key); this.renew = true; job.key.lost = true; } }
   measured(job, grid, W, H) {
     const { key } = job; this.pend = this.pend.filter(k => k !== key); const mv = Scan.since(key.before, this.path.lens);
-    const fr = this.fit.add(grid, key.pose, W, H, mv, key.walking), up = Path.borrow(key), have = fr.meas; key.fr = fr; fr.key = key; this.dark = fr.ok ? 0 : this.dark + 1;
+    const fr = this.fit.add(this.place.see(grid), key.pose, W, H, mv, key.walking), up = Path.borrow(key), have = fr.meas; key.fr = fr; fr.key = key; this.dark = fr.ok ? 0 : this.dark + 1;
     if (up && have < fr.raw.length * .5) { // little measured in view: carry distances over from the view before, then fill the gaps
       const { gw, gh } = fr, inv = fr.raw.slice(); for (let i = 0; i < inv.length; i++) if (!inv[i]) inv[i] = up((i % gw + .5) / gw, (Math.floor(i / gw) + .5) / gh) || 0; fr.inv = fill(inv, gw, gh); key.rough = true;
     }
-    key.depth = this.fit.depthOf(fr) || up;
+    key.depth = this.fit.depthOf(fr) || up; this.place.adapt(this.fit);
     // Nothing is measured or shown while scanning: the room, its size, its shape and the furniture are all worked out
     // once, after the camera stops. Only a rough, hidden guess of where the walls are is kept up now and then, because
     // following the phone's movement goes much better when it knows roughly how far away the walls are.
