@@ -17,10 +17,10 @@ const wq = (a, f) => { a = a.sort((x, y) => x[0] - y[0]); let t = 0; for (const 
 
 // How much each kind of evidence counts toward the stated uncertainty. Set from simulated scans (tests/guided.mjs),
 // so it is only as good as the simulator until checked against real rooms.
-export const CAL = { floor: .006, wall: 1, drift: .5, misfit: .3, nofloor: .03, scale: 1 };
+export const CAL = { floor: .006, wall: 1, drift: .1, misfit: .05, nofloor: .1, scale: .75 };
 export class RoomFit {
   // known: what earlier scans taught about how high this person holds the phone, { h, sd } in inches
-  constructor(known) { this.frames = []; this.fit = null; this.known = known || { h: 54, sd: .09 }; this.hups = []; this.loops = []; this.closed = []; this.tapes = []; }
+  constructor(known) { this.frames = []; this.fit = null; this.known = known || { h: 54, sd: .09 }; this.hups = []; this.loops = []; this.closed = []; this.kept = []; this.tapes = []; }
   // Is this spot past a line the person said the room ends at? (path coordinates, in phone heights)
   past2(x, y) { for (const l of this.closed) if (x * Math.sin(l.az) + y * Math.cos(l.az) > l.at + .25) return true; return false; }
   // g: { gw, gh, cls, fm, cm } from the segmentation model. move: how the phone moved since the previous frame, { t, s }, or null when that is unknown.
@@ -279,10 +279,12 @@ export class RoomFit {
     const W = dim(1, 3), L = dim(0, 2), okShare = F.filter(r => r.ok).length / Math.max(1, F.length), feat = { misfit: this.misfit(f), floor: okShare, cuts: f.cuts.length, poly: f.poly ? 1 : 0, views: F.length, W, L };
     const shape = x => Math.hypot(CAL.floor, CAL.wall * x.wall, CAL.drift * x.drift, CAL.misfit * feat.misfit, CAL.nofloor * (1 - okShare));
     const scale = this.tapes.length ? .001 : f.sd * CAL.scale, out = { scale, sides, feat };
+    // a wide opening nobody has answered about yet: that length could end at it
+    const gaps = this.openSpaces(f), doubt = n => gaps.filter(o => (o.k % 2 === 1) === (n === 'W')).reduce((m, o) => Math.max(m, (d[o.k] - o.at) / (n === 'W' ? d[1] + d[3] : d[0] + d[2])), 0) / 2;
     for (const [n, x] of [['W', W], ['L', L]]) {
       const other = n === 'W' ? 'L' : 'W';
       // a taped length is as good as the tape; with one tape the other length rests on the shape alone
-      out[n] = f.taped?.[n] ? .125 / f.taped[n] : Math.min(.6, Math.hypot(shape(x), f.taped?.[other] ? 0 : scale));
+      out[n] = f.taped?.[n] ? .125 / f.taped[n] : Math.min(.6, Math.hypot(shape(x), f.taped?.[other] ? 0 : scale, doubt(n)));
     }
     return out;
   }
@@ -308,6 +310,7 @@ export class RoomFit {
           if (gap >= 44 && gap <= (hi - lo) * f.camH - 48 && seen >= (both ? .3 : .6) && (!best || nn > best.nn)) best = { u, nn, gap: Math.round(gap), mid: lo + (i0 + i1) / 2 * B };
         }
       }
+      if (best && this.kept.some(a => Math.cos(f.th + k * Math.PI / 2 - a) > .8)) best = null;
       if (best) found.push({ k, az: wrap(f.th + k * Math.PI / 2), at: best.u, widthIn: best.gap, mid: best.mid });
     }
     // the ones that would shrink the room most come first

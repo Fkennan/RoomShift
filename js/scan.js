@@ -122,7 +122,7 @@ export class Scan {
       if (!believable(value, req.axis === 'W' ? f.W : f.L) && !(Math.abs(value / this.doubt - 1) < .02)) { this.doubt = value; return false; }
       this.fit.tapes.push({ az: req.az, inches: value });
     }
-    if (req.kind === 'yesno' && value === false) this.fit.closed.push({ az: req.az, at: req.at });
+    if (req.kind === 'yesno') { if (value === false) this.fit.closed.push({ az: req.az, at: req.at }); else this.fit.kept.push(req.az); }
     this.asked.push(req.id); return true;
   }
   // The camera comes back on and the same scan carries on.

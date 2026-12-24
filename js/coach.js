@@ -16,7 +16,7 @@ export function next(state) {
   if (dark > .25 && !had('light')) return { id: 'light', kind: 'light', text: 'It is too dark to see well. Turn on a light.', why: 'Dark views cannot be measured.' };
   if (floor < .4 && !had('floor')) return { id: 'floor', kind: 'tilt', text: 'Tilt the phone down so the floor shows.', why: 'The floor is what sizes are measured from.' };
   if (others < MOST - 2) {
-    const bad = sides.map(s => ({ s, v: weak(s, ext[s.k]) })).filter(x => !had(`wall:${x.s.k}`) && (x.s.n < 3 || x.v > (live ? .08 : .025))).sort((a, b) => b.v - a.v)[0];
+    const bad = sides.map(s => ({ s, v: weak(s, ext[s.k]) })).filter(x => !had(`wall:${x.s.k}`) && (x.s.n < (live ? 3 : 10) || x.v > (live ? .08 : .025))).sort((a, b) => b.v - a.v)[0];
     if (bad) { const k = bad.s.k; return { id: `wall:${k}`, kind: 'walk', wall: k, az: wallAz[k], text: bad.s.n < 3 ? `I have not seen ${side(k)} yet. Walk toward it with the floor in view.` : `I can't see where ${side(k)} ends. Walk along it with the floor in view.`, why: 'Too little of where that wall meets the floor has been seen.' }; }
   }
   if (live || !unc) return null;
