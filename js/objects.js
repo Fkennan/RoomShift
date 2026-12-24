@@ -154,8 +154,9 @@ function exit(b, PX, PY, x0, y0, x1, y1) {
 function typeOf(I, k0, sx, sy, h, main) {
   const big = Math.max(sx, sy), small = Math.min(sx, sy), g = GROUPS[main];
   if (g === 'bed') return small < 26 && big < 40 ? 'nightstand' : 'bed';
-  if (g === 'storage') return h > 54 ? (k0 === 62 || k0 === 24 ? 'shelf' : big > 60 && small < 16 ? 'shelf' : 'wardrobe') : big < 28 ? 'nightstand' : big > 70 && small > 50 ? 'bed' : 'dresser';
-  if (g === 'table') return h < 22 ? (big < 26 ? 'side' : 'coffee') : big < 26 ? 'side' : k0 === 33 ? 'desk' : 'dining';
+  // a low bookcase is as tall as a dresser: when the model says bookcase or shelf, believe it
+  if (g === 'storage') return h <= 54 && (k0 === 62 || k0 === 24) && big >= 22 ? 'shelf' : h > 54 ? (k0 === 62 || k0 === 24 ? 'shelf' : big > 60 && small < 16 ? 'shelf' : 'wardrobe') : big < 28 ? 'nightstand' : big > 70 && small > 50 ? 'bed' : 'dresser';
+  if (g === 'table') return h < 22 ? (big < 26 ? 'side' : 'coffee') : k0 === 33 ? 'desk' : big < 26 ? 'side' : 'dining';
   if (g === 'counter') return k0 === 47 ? 'sink' : k0 === 73 && big < 50 ? 'cart' : 'counter';
   if (g === 'seat') return k0 === 69 || big > 36 ? 'bench' : k0 === 110 || k0 === 97 || h < 28 ? 'stool' : 'chair';
   if (g === 'sofa') return big > 50 ? 'couch' : 'armchair';
