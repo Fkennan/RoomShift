@@ -19,8 +19,10 @@ export function score(R, f, k, out, E) {
     const t = near(g, T); if (g.cat === 'f') { SCORE.fi++; if (!t) SCORE.fGhost++; else if (t.cat === 'f') { SCORE.fTP++; covF.add(t); } else { SCORE.c2f++; badC.add(t); } }
     else { SCORE.ci++; if (!t) SCORE.cGhost++; else if (t.cat === 'c') { SCORE.cTP++; for (const u of T) if (u.cat === 'c' && ov(g.b, u.b) / ar(u.b) > .25) covC.add(u); covC.add(t); } else { SCORE.f2c++; badF.add(t); } }
   }
+  const detail = { q: best.q, map: TR[best.q], T, found: F.map(g => ({ cat: g.cat, p: g.p, hit: T.indexOf(near(g, T)) })) };
   const tf2 = T.filter(t => t.cat === 'f'), tc = T.filter(t => t.cat === 'c'); SCORE.ft += tf2.length; SCORE.ct += tc.length; SCORE.fCov += covF.size; SCORE.cCov += covC.size;
   SCORE.fBad = (SCORE.fBad || 0) + [...badF].filter(t => !covF.has(t)).length; SCORE.cBad = (SCORE.cBad || 0) + [...badC].filter(t => !covC.has(t)).length;
+  return { ...detail, covC: [...covC].map(t => T.indexOf(t)) };
 }
 export function summary() {
   const pct = (a, b) => b ? +(a / b * 100).toFixed(1) : null, SM = { furnPrec: pct(SCORE.fTP, SCORE.fi), furnRecall: pct(SCORE.fCov, SCORE.ft), clutPrec: pct(SCORE.cTP, SCORE.ci), clutRecall: pct(SCORE.cCov, SCORE.ct), clutAsFurn: SCORE.c2f, clutAsFurnMissed: SCORE.cBad || 0, furnAsClut: SCORE.f2c, furnAsClutMissed: SCORE.fBad || 0, furnAsClutPct: pct(SCORE.fBad || 0, SCORE.ft), clutAsFurnPct: pct(SCORE.cBad || 0, SCORE.ct), trueFurn: SCORE.ft, trueClut: SCORE.ct, foundFurn: SCORE.fi, foundClut: SCORE.ci };
