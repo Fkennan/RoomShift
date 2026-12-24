@@ -16,7 +16,7 @@ export function outline(fit, things) {
     const once = (i, w) => { if (stamp[i] !== fi) { stamp[i] = fi; In[i] += w; } };
     for (const [a1, g0, g1, a0] of fr.free) { const a = (a0 + a1) / 2, sa = Math.sin(a), ca = Math.cos(a); line(PX(ox + g0 * sa, oy + g0 * ca), PY(ox + g0 * sa, oy + g0 * ca), PX(ox + g1 * sa, oy + g1 * ca), PY(ox + g1 * sa, oy + g1 * ca), 0, .97, i => once(i, 1)); }
     for (const p of fr.pts) {
-      const w = p.top ? .5 : 1, wx = ox + p.x, wy = oy + p.y, X = PX(wx, wy), Y = PY(wx, wy), L = Math.hypot(X - cx, Y - cy); if (L < 6) continue; wallPts.push([X, Y, w]);
+      const w = p.top ? .5 : 1, wx = ox + p.x, wy = oy + p.y; if (fit.past2(wx, wy)) continue; const X = PX(wx, wy), Y = PY(wx, wy), L = Math.hypot(X - cx, Y - cy); if (L < 6) continue; wallPts.push([X, Y, w]);
       line(cx, cy, X, Y, 0, p.top ? .85 : .96, i => once(i, .6 * w)); // the sight line to a wall crosses the room
       // just past a wall's foot is outside (the tops of walls are placed less exactly, so they only open up the room)
       if (!p.top) { const ux = (X - cx) / L, uy = (Y - cy) / L, far = 2 * (f.W + f.L); line(X + ux * 4, Y + uy * 4, X + ux * 16, Y + uy * 16, 0, 1, i => { Out[i] += w; }); line(X + ux * 17, Y + uy * 17, X + ux * far, Y + uy * far, 0, 1, i => { Out[i] += .5 * w; }); }
@@ -29,6 +29,7 @@ export function outline(fit, things) {
   // seen inside, seen beyond a wall, or neither: then the rectangle fitted to all the walls decides
   const box = i => { const x = x0 + (i % nx + .5) * G, y = y0 + (Math.floor(i / nx) + .5) * G; return x > 0 && y > 0 && x < f.W && y < f.L; };
   let m = new Uint8Array(N); for (let i = 0; i < N; i++) m[i] = path[i] || (In[i] >= .9 && In[i] > Out[i] * 1.2) || (!(Out[i] >= 1 && Out[i] > In[i]) && box(i)) ? 1 : 0;
+  if (fit.closed.length) for (let i = 0; i < N; i++) { const R = (x0 + (i % nx + .5) * G) / k - d[3], P = d[0] - (y0 + (Math.floor(i / nx) + .5) * G) / k, x = R * c + P * s, y = P * c - R * s; for (const l of fit.closed) if (x * Math.sin(l.az) + y * Math.cos(l.az) > l.at + .05) m[i] = 0; }
   m = erode(dilate(m, nx, ny, 2), nx, ny, 2); // close small gaps (under furniture, between views)
   m = fillHoles(m, nx, ny);
   // cut away anything joined to the room only by a narrow neck: floor seen through a doorway, into the next room

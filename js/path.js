@@ -66,6 +66,19 @@ export class Path {
     for (const p of A) { if (p.wild) { p.on = false; continue; } p.vx = .6 * p.ex + .4 * p.vx; p.vy = .6 * p.ey + .4 * p.vy; p.cx = p.nx; p.cy = p.ny; }
     this.last = pose; return { key: K, pose, pts: K.pts.filter(p => p.on && p.ok).map(p => [p.x, p.y, p.cx, p.cy, p.n]) };
   }
+  // Two views taken far apart in time that look the same way: how far apart was the phone? Each view needs its kept
+  // picture (img), pose and depth. The whole picture may have shifted a long way, so a rough shift is found first.
+  static match(a, b) {
+    if (!a.img || !b.img || !a.depth || a.w !== b.w || a.h !== b.h) return null; const { w, h } = a, P = new Path(true), K = P.begin(a.img, w, h, a.pose); K.depth = a.depth;
+    const some = K.pts.filter((p, i) => i % Math.max(1, Math.floor(K.pts.length / 24)) === 0), g = soften(b.img, w, h), at = some.map(p => pix(b.pose, ray(a.pose, p.x, p.y, w, h), w, h)); let best = -1, bx = 0, by = 0;
+    for (let dy = -48; dy <= 48; dy += 4) for (let dx = -56; dx <= 56; dx += 4) {
+      let s = 0, n = 0; some.forEach((p, i) => { const q = at[i]; if (!q) return; const x = Math.round(q[0]) + dx, y = Math.round(q[1]) + dy; if (x < N || y < N || x >= w - N || y >= h - N) return; s += Math.max(0, match(g, w, p.t, x, y)); n++; });
+      if (n >= 8 && n >= some.length * .4 && s / n > best) { best = s / n; bx = dx; by = dy; }
+    }
+    if (best < .5) return null; for (const p of K.pts) { p.vx = bx; p.vy = by; }
+    const rec = P.step(b.img, w, h, b.pose); if (!rec || rec.pts.length < 20) return null; const m = Path.moved(rec);
+    return m && m.n >= 20 && m.n >= .5 * rec.pts.length && Math.hypot(m.t[0], m.t[1]) < .8 ? m : null;
+  }
   // A key view taken between measurements borrows depth from the one before it.
   static borrow(key) { const b = key.before, up = b?.key; if (!up?.depth) return null; const { w, h } = key; return (x, y) => { const q = pix(up.pose, ray(key.pose, x * w, y * h, w, h), w, h); return q && q[0] > 1 && q[1] > 1 && q[0] < w - 2 && q[1] < h - 2 ? up.depth(q[0] / w, q[1] / h) : 0; }; }
   get alive() { const p = this.key?.pts; return p?.length ? p.filter(q => q.on).length / p.length : 0; }
