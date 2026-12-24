@@ -67,7 +67,7 @@ export class Scan {
     for (let pass = 0; pass < 2; pass++) { // keep each new try only if the walls agree better
       const keep = F.map(r => [r.pos, r.move, r.s]), a = this.fit.misfit(f); this.retrack(); const f2 = this.fit.solve(true);
       if (f2 && this.fit.misfit(f2) < a * .97) f = f2; else { F.forEach((r, i) => [r.pos, r.move, r.s] = keep[i]); this.fit.fit = f; break; }
-    } this.things.build(this.fit, true); this.unblock(f); this.sizes();
+    } this.things.outdoor = this.place.info.outdoor; this.things.build(this.fit, true); this.unblock(f); this.sizes();
     const s = this.fit.scale(f); if (Math.abs(s.h - f.camH) > .2) { f = this.fit.solve(false) || f; this.unblock(f); } this.things.build(this.fit, true);
     // the room's true outline, whatever its shape
     const o = outline(this.fit, this.things);

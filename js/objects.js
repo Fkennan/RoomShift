@@ -9,6 +9,10 @@ import { CATALOG, make, cat } from './catalog.js';
 import { keepIn, rect } from './engine.js';
 import { kindFor } from './furniture.js';
 
+// Outdoors the same shapes are other things: [catalog type, what it is, name].
+const OUTSIDE = { stove: ['other', 'grill', 'Grill'], dining: ['dining', 'table', 'Patio table'], desk: ['dining', 'table', 'Patio table'], coffee: ['coffee', 'lowtable', 'Low patio table'], chair: ['chair', 'seat', 'Patio chair'], armchair: ['armchair', 'seat', 'Lounge chair'],
+  couch: ['couch', 'sofa', 'Outdoor sofa'], bed: ['other', 'lounger', 'Lounger'], plant: ['plant', 'planter', 'Planter'], dresser: ['other', 'deckbox', 'Deck box'], wardrobe: ['other', 'deckbox', 'Storage cupboard'], washer: ['other', 'deckbox', 'Deck box'], counter: ['other', 'bar', 'Outdoor counter'] };
+
 const G = 3, NG = GROUPS.length, GI = Object.fromEntries(GROUPS.map((g, i) => [g, i])), RAD = Math.PI / 180, OTHER = GI.other, CLUT = GI.clutter;
 const info = k => OBJ[k] || UNKNOWN, med = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 const HEIGHT = { fridge: [69, .06], stove: [36, .06], sink: [36, .07], counter: [36, .06], dishwasher: [34, .07], desk: [30, .08], dining: [30, .08], wardrobe: [76, .1], washer: [38, .08] };
@@ -102,7 +106,7 @@ export class Things {
       // which way it faces: back to the nearest wall when one is close, otherwise away from where it was seen from
       const gaps = [y0, W - x1, L - y1, x0], wall = gaps.indexOf(Math.min(...gaps)), r = gaps[wall] < 14 ? wall : backDir, w = r % 2 ? y1 - y0 : x1 - x0, dd = r % 2 ? x1 - x0 : y1 - y0;
       const kind = kindFor(t, x1 - x0, y1 - y0, h), it = make(kind || t, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: Math.round(Math.max(8, w)), d: Math.round(Math.max(6, dd)), h, r });
-      it.n = p.obs.length; it.hs = hs.length >= 2 ? med(hs) : null; it.hf = hf.length >= 2 ? med(hf) : null; it.atWall = gaps[r] < 2; items.push(it);
+      it.k0 = k0; it.fire = k0 === 49; it.n = p.obs.length; it.hs = hs.length >= 2 ? med(hs) : null; it.hf = hf.length >= 2 ? med(hf) : null; it.atWall = gaps[r] < 2; items.push(it);
     }
     // pieces of one kind that overlap or nearly touch are one piece seen in parts
     for (let again = true; again;) { again = false; for (let a = 0; a < items.length && !again; a++) for (let b = a + 1; b < items.length && !again; b++) {
@@ -119,7 +123,7 @@ export class Things {
   }
   heights() { return this.hts; }
   result() {
-    const items = this.items.map(({ n, hs, hf, atWall, ...i }) => ({ ...i, locked: !!CATALOG[i.type].fixed })), room = this.room || { W: 144, L: 132, cuts: [] };
+    const items = this.items.map(({ n, hs, hf, atWall, k0, ...i }) => ({ ...i, locked: !!CATALOG[i.type].fixed })), room = this.room || { W: 144, L: 132, cuts: [] };
     const kitchen = items.some(i => ['fridge', 'stove', 'dishwasher'].includes(i.type));
     for (const i of items) { const to = kitchen && { desk: 'dining', shelf: 'counter', dresser: 'counter' }[i.type]; if (to) { Object.assign(i, { type: to, locked: !!CATALOG[to].fixed }); keepIn(room, i); } const k = kindFor(i.type, i.w, i.d, i.h); if (k) i.kind = k; else delete i.kind; i.name = cat(i).label; }
     for (const i of items) if (['chair', 'stool', 'coffee'].includes(i.type)) { // seats face their table, a coffee table faces away from its couch
@@ -127,6 +131,11 @@ export class Things {
       if (to && to[0] < 60) i.r = i.type === 'coffee' ? to[1].r : Math.abs(to[1].x - i.x) > Math.abs(to[1].y - i.y) ? (to[1].x > i.x ? 3 : 1) : (to[1].y > i.y ? 0 : 2);
       if (i.r % 2) [i.w, i.d] = [Math.max(i.w, i.d), Math.min(i.w, i.d)]; keepIn(room, i);
     }
+    if (this.outdoor) for (const i of items) {
+      const [type, what, name] = i.fire ? ['other', 'firepit', 'Fire pit'] : OUTSIDE[i.type] || [i.type, null, null]; if (!what) continue;
+      Object.assign(i, { type, outdoor: what, name, locked: false }); delete i.kind; keepIn(room, i);
+    }
+    for (const i of items) delete i.fire;
     const n = {}, c = {}; for (const i of items) n[i.type] = (n[i.type] || 0) + 1; for (const i of items) if (n[i.type] > 1) i.name += ' ' + (c[i.type] = (c[i.type] || 0) + 1);
     const small = {}, clutter = this.clutter.map(q => ({ ...q, name: CLUTTER_NAME[q.kind] || CLUTTER_NAME.other }));
     for (const q of clutter) { const s = small['floor ' + q.name] ||= { label: q.name, group: 'floor', area: 0, n: 0 }; s.n++; s.area += q.area / 144; }

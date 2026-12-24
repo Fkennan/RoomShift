@@ -133,9 +133,14 @@ function sideOf(fit, f, az, t, pos) {
   const [p, r] = fit.hit, d = [Math.abs(p - f.d[0]), Math.abs(r - f.d[1]), Math.abs(p + f.d[2]), Math.abs(r + f.d[3])]; return d.indexOf(Math.min(...d));
 }
 
+// What kind of outdoor space it is, from its edges and size.
+export function outdoorKind(out, W, L) {
+  const rails = out.edges.filter(e => e.kind === 'railing').length;
+  return out.yard ? 'yard' : rails && W * L < 14400 ? 'balcony' : rails >= 2 ? 'deck' : 'patio';
+}
 // Everything the app needs to know after (or during) a scan, with the questions to put to the person.
 export function report(scan) {
-  const P = scan.place, F = scan.fit, info = P.info, questions = [], out = { outdoor: info.outdoor, confidence: info.confidence, edges: [], questions };
+  const P = scan.place, F = scan.fit, info = P.info, questions = [], out = { outdoor: info.outdoor, confidence: info.confidence, yard: P.mode === 'yard', edges: [], questions };
   const lums = P.lums, dim = lums.length >= 4 && [...lums].sort((a, b) => a - b)[lums.length >> 1] < 55;
   const unclear = F.frames.length >= 8 && F.frames.filter(r => r.noisy).length > F.frames.length * .3;
   if (dim) questions.push({ id: 'light', text: 'It is quite dark here. Turn on more lights, then scan again.' });

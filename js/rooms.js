@@ -119,6 +119,7 @@ Patio|outdoor|other|social open|5
 Deck|outdoor|other|social open|5
 Balcony|outdoor|armchair plant|light open|5
 Rooftop terrace|outdoor|other|social open|5
+Yard|outdoor|other|social open|5
 Three-season room|outdoor|armchair|light social|12
 Greenhouse|outdoor|plant|light|40
 Pet room|utility|other|open|20

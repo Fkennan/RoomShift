@@ -47,6 +47,16 @@ export function floorArea(room) { let a = room.W * room.L; for (const c of room.
 export function advice(room) {
   const type = ROOM[room.kind] || null, group = type?.group || 'living', its = room.items, find = (...t) => its.filter(i => t.includes(i.type)), sq = floorArea(room) / 144, H = room.ceiling || 96, out = [];
   const maxW = room.W - 24, maxD = room.L - 24;
+  if (room.outdoor) { // no curtains or paint: shade, light, something underfoot and plants
+    const solid = (room.edges || []).filter(e => ['house', 'fence', 'railing', 'hedge'].includes(e.kind)).reduce((n, e) => n + (e.side % 2 ? room.L : room.W), 0) || Math.max(room.W, room.L);
+    const rug = rugFor(Math.min(maxW, maxD) * .6, Math.max(maxW, maxD) * .6, maxW, maxD);
+    if (rug) out.push({ t: 'Outdoor rug', n: rugName(rug), why: 'A rug made for outdoors marks out the sitting spot. Leave bare paving around it so water drains.' });
+    out.push({ t: 'String lights', n: `About ${Math.ceil(solid / 12 * 1.1)} ft`, why: 'Run them along the sides that have a wall, fence or rail. Use lights and plugs rated for outdoors.' });
+    out.push({ t: 'Shade', n: sq > 80 ? 'A 7 to 9 ft umbrella or a shade sail' : 'A small clamp-on or half umbrella', why: 'Shade over the seats makes the space usable at midday. Weigh the base down against wind.' });
+    out.push({ t: 'Planters', n: `${Math.max(2, Math.min(8, Math.round(sq / 30)))} pots in two or three heights`, why: 'Group them in corners so the middle stays open. Check the weight limit on a balcony or deck.' });
+    if ((room.clutter || []).length) out.push({ t: 'Things on the ground', n: `${room.clutter.length} spot${room.clutter.length > 1 ? 's' : ''}`, why: 'A lidded deck box or a bench with storage keeps toys and cushions dry and off the floor.' });
+    return out;
+  }
   // rugs
   const sofa = find('couch')[0], bed = find('bed')[0], table = find('dining')[0];
   if (sofa) { const r = rugFor(sofa.w + 12, sofa.d + 40, maxW, maxD); if (r) out.push({ t: 'Rug for the seating', n: rugName(r), why: `At least ${ft(sofa.w + 12)} wide, so the front legs of the ${sofa.name.toLowerCase()} and every chair sit on it. Leave 12 to 18 in of bare floor at the walls.` }); }
