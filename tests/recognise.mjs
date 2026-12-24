@@ -1,7 +1,7 @@
 // Naming: preprocessing maths, tokenizer, the word list, size sanity, when to ask, crop choice, memory bounds, failure
 // paths. The model is a stand-in: nothing here says how often the real one is right (see lab/recognise.html).
 import assert from 'node:assert/strict';
-import { WORDS, lookup } from '../js/vocab.js';
+import { WORDS, SUPPORT, lookup, familyNames } from '../js/vocab.js';
 import * as R from '../js/recognise.js';
 import * as N from '../js/naming.js';
 import * as G from '../js/crops.js';
@@ -52,7 +52,7 @@ await test('size sanity and position', () => {
 });
 await test('asking thresholds', () => {
   const w = lookup('Christmas tree'), other = lookup('coat rack'), t = { type: 'other' }, pair = (p, q, sim = .3, word = w) => [{ word, p, sim }, { word: other, p: q, sim }];
-  assert.equal(R.decide(pair(.8, .05), t), 'sure'); assert.equal(R.decide(pair(.6, .3), t), 'ask', 'no clear lead'); assert.equal(R.decide(pair(.3, .2), t), 'ask');
+  assert.equal(R.decide(pair(.8, .05), t), 'sure'); assert.equal(R.decide(pair(.5, .3), t), 'ask', 'no clear lead'); assert.equal(R.decide(pair(.3, .2), t), 'ask');
   assert.equal(R.decide(pair(.05, .04), t), 'unknown'); assert.equal(R.decide(pair(.9, .01, .1), t), 'unknown', 'nothing really matches');
   assert.equal(R.decide(pair(.8, .05), t, true), 'ask', 'the small model only asks');
   assert.equal(R.decide(pair(.3, .2, .3, lookup('bed')), { type: 'bed' }), 'keep', 'agrees with the scan'); assert.equal(R.decide(pair(.05, .04), { type: 'bed' }), 'keep');
@@ -69,7 +69,7 @@ const fake = (fail = () => false) => ({ calls: 0, inputNames: ['input_ids', 'pix
   this.calls++; if (fail(this.calls)) throw new Error('out of memory');
   const [n, L] = f.input_ids.dims, px = f.pixel_values.data, rgb = [0, 1, 2].map(c => px[c * 224 * 224] * R.STD[c] + R.MEAN[c]), img = R.unit(rgb.map(v => v + .01)), t = new Float32Array(n * 3);
   assert.equal(f.input_ids.type, 'int64'); assert.equal(f.attention_mask.data.length, n * L);
-  for (let i = 0; i < n; i++) { const id = Number(f.input_ids.data[i * L + 1]), name = (texts[id - 3] || '').replace('a photo of a ', '').replace(/\.$/, ''); t.set(R.unit(COLOR[name] || [-1, -1, -1]), i * 3); }
+  for (let i = 0; i < n; i++) { const id = Number(f.input_ids.data[i * L + 1]), said = texts[id - 3] || '', name = Object.keys(COLOR).find(k => [...R.PROMPTS, ...R.PILE_PROMPTS].some(p => p(k) === said)); t.set(R.unit(COLOR[name] || [-1, -1, -1]), i * 3); }
   const logits = new Float32Array(n); for (let i = 0; i < n; i++) logits[i] = 100 * R.dot(img, t.subarray(i * 3, i * 3 + 3));
   return { image_embeds: { data: img }, text_embeds: { data: t }, logits_per_image: { data: logits } };
 } });
@@ -82,7 +82,7 @@ await test('a Christmas tree the app has no data for comes out as one; words are
   const s = memStore(), session = fake(), t = target();
   const [r] = await R.nameAll(new R.Namer(session, T, tok), [t], { words: WL, store: s });
   assert.equal(r.level, 'sure'); assert.equal(r.name, 'Christmas tree'); assert.equal(r.choices.length, 3 > WL.length ? WL.length : r.choices.length); assert.equal(t.crops, null, 'pictures are let go');
-  assert.equal(s.m.size, WL.length); const before = session.calls; await R.nameAll(new R.Namer(session, T, tok), [target()], { words: WL, store: s }); assert.equal(session.calls - before, 1, 'only the picture the second time');
+  assert.equal(s.m.size, WL.length); assert.equal(texts.filter(x => /christmas tree/i.test(x)).length, 3, 'three wordings'); const before = session.calls; await R.nameAll(new R.Namer(session, T, tok), [target()], { words: WL, store: s }); assert.equal(session.calls - before, 1, 'only the picture the second time');
 });
 await test('words added later are embedded; answers are remembered', async () => {
   const s = memStore(); await R.nameAll(new R.Namer(fake(), T, tok), [target()], { words: WL.slice(0, 2), store: s }); await R.nameAll(new R.Namer(fake(), T, tok), [target()], { words: WL, store: s, extra: ['grandpa chair'] });
@@ -95,10 +95,40 @@ await test('model failures', async () => {
   const broken = { getAll: async () => { throw new Error('no IndexedDB'); }, put: async () => { throw new Error('no IndexedDB'); } };
   assert.equal((await R.nameAll(new R.Namer(fake(), T, tok), [target()], { words: WL, store: broken }))[0].name, 'Christmas tree');
   // fails while reading the less common words: go on with those that are ready
-  const many = [...WL, ...WORDS.filter(w => !WL.includes(w)).slice(0, R.CORE + 200)], f = fake(n => n > 2 + Math.ceil(R.CORE / R.BATCH));
+  const many = [...WL, ...WORDS.filter(w => !WL.includes(w)).slice(0, R.CORE + 300)], core = R.firstWords(many).length, f = fake(n => n > 1 + Math.ceil(core / R.BATCH));
   assert.equal((await R.nameAll(new R.Namer(f, T, tok), [target()], { words: many, store: memStore() }))[0].name, 'Christmas tree');
 });
-
+await test('common words are named first, the rest follow', async () => {
+  const many = [...WL, ...WORDS.filter(w => !WL.includes(w))], s = memStore(), got = [];
+  const run = () => R.nameAll(new R.Namer(fake(), T, tok), [target()], { words: many, store: s, post: m => { if (m.type === 'result') got.push({ n: s.m.size, m }); } });
+  const [last] = await run(); assert.equal(got.length, 1); assert.equal(got[0].m.final, false); assert.equal(got[0].n, R.CORE); assert.equal(got[0].m.results[0].name, 'Christmas tree'); assert.equal(last.name, 'Christmas tree'); assert.equal(s.m.size, WORDS.length);
+  await run(); assert.equal(got.length, 1, 'all kept: one answer only');
+  const first = R.firstWords(WORDS); assert.equal(first.length, R.CORE); for (const n of ['Christmas tree', 'piano', 'clothes', 'books', 'barbecue grill', 'guitar', 'couch']) assert.ok(first.includes(lookup(n)), n);
+});
+await test('families: synonyms count together and show the plain name', () => {
+  for (const [n, f] of [['grand piano', 'piano'], ['upright piano', 'piano'], ['jacket', 'clothes'], ['bookends', 'books'], ['charcoal grill', 'barbecue grill'], ['acoustic guitar', 'guitar'], ['artificial Christmas tree', 'Christmas tree'], ['balalaika', 'balalaika']]) assert.equal(lookup(n).family, f, n);
+  assert.ok(familyNames('piano').includes('grand piano')); for (const h of SUPPORT['Christmas tree']) assert.ok(lookup(h), h);
+  for (const w of WORDS) { assert.ok(lookup(w.family), 'plain name ' + w.family); assert.ok(w.prior > 0); }
+  assert.ok(lookup('balalaika').prior < lookup('nightstand').prior); assert.ok(lookup('meat slicer').prior < 1 && lookup('piano').prior > 1);
+  const r = (name, p) => ({ word: lookup(name), p, sim: .3 });
+  // the numbers seen on a real piano photo: no word is sure, the family is
+  let best = R.families([r('piano', .18), r('upright piano', .16), r('grand piano', .13), r('organ', .06)], { type: 'other' });
+  assert.equal(best[0].word.name, 'piano'); near(best[0].p, .47, 1e-9); assert.equal(R.decide(best, { type: 'other', h: 48 }), 'sure');
+  assert.equal(R.families([r('grand piano', .6), r('piano', .05)], { type: 'other' })[0].word.name, 'grand piano', 'one stands out');
+  assert.equal(R.families([r('jacket', .3), r('clothes', .02)], { type: 'clutter' })[0].word.name, 'clothes', 'a pile has the plain name');
+  // hints help the tree, do not compete with it, and are nothing without it
+  best = R.families([r('Christmas tree', .19), r('tree skirt', .16), r('artificial Christmas tree', .12)], { type: 'other' });
+  assert.equal(best[0].word.name, 'Christmas tree'); near(best[0].p, .31 + .3 * .16, 1e-9); assert.ok(!best.some(b => b.family === 'tree skirt'));
+  assert.equal(R.families([r('tinsel', .9), r('Christmas tree', .01)], {})[0].family, 'tinsel');
+  // only the best few members count, however big the family
+  near(R.families(['jacket', 'coat', 'hoodie', 'sweater', 'shirt', 'jeans', 'pants'].map(n => r(n, .1)), {})[0].p, .4, 1e-9);
+});
+await test('commonness, and piles', () => {
+  const words = [lookup('balalaika'), lookup('guitar')], v = R.unit([1, 0]), vecs = new Map([['balalaika', v], ['guitar', v]]);
+  assert.equal(R.score([v], words, vecs, { type: 'other' })[0].word.name, 'guitar', 'equal evidence: the common thing wins');
+  const pile = [lookup('couch'), lookup('clothes')], pv = new Map([['couch', R.unit([1, .1])], ['clothes', R.unit([.9, .4])], ['pile:clothes', R.unit([1, .1])]]);
+  assert.equal(R.score([R.unit([1, .1])], pile, pv, { type: 'clutter', h: 8 })[0].word.name, 'clothes');
+});
 await test('crop choice', () => {
   const s = {}, c = (id, dist, whole, sharp, area) => ({ id, dist, whole, sharp, area });
   for (const x of [c('far', 120, 1, 5, .1), c('cutoff', 20, .4, 99, .9), c('close', 40, .7, 3, .5), c('crisp', 90, .8, 50, .2), c('dull', 130, .9, 1, .05)]) G.keepBest(s, x);
@@ -140,6 +170,15 @@ await test('without the model everything is as before', async () => {
   assert.equal(JSON.stringify(r.items), before); assert.equal(shots.map, null); assert.deepEqual(r.stuff, [{ kind: 'boxes', count: 1, where: 'by wall 4' }]);
   // the page died while naming: smaller model next time, then none
   const db = {}; store.set('roomshift.naming', 'main'); assert.equal(N.tierFor(db, localStorage), 'small'); assert.equal(N.tierFor(db, localStorage), 'small'); store.set('roomshift.naming', 'small'); assert.equal(N.tierFor(db, localStorage), 'off');
+});
+
+await test('a second round of names replaces the first, not the person', () => {
+  const { a, b, r } = roomWith(), res = (ref, name, level = 'sure') => ({ ref, level, name, base: lookup(name).base, store: lookup(name).store, choices: [{ name, base: '', store: '', p: .5 }] });
+  const targets = [a, b].map(i => ({ ref: { t: 'item', id: i.id }, w: 20, d: 20, h: 40 })).concat({ ref: { t: 'seen', n: 0, x: 60, y: 60 }, w: 20, d: 20, h: 60 });
+  const apply = N.rounds(r, targets), was = () => new Map([[a.id, a.name], [b.id, b.name]]), first = was();
+  apply([res(targets[0].ref, 'coat rack'), res(targets[1].ref, 'piano'), res(targets[2].ref, 'Christmas tree')], first); assert.equal(r.items.length, 3); assert.equal(a.name, 'Coat rack'); assert.equal(a.type, 'other');
+  b.name = 'Mum’s piano';
+  apply([res(targets[1].ref, 'couch')], first); assert.equal(a.name, 'Nightstand'); assert.equal(a.type, 'nightstand'); assert.equal(b.name, 'Mum’s piano'); assert.equal(r.items.length, 2, 'the extra thing went with its name');
 });
 
 await test('view geometry', () => {

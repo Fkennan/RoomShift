@@ -26,7 +26,7 @@ function ask(msg, transfer) {
   return new Promise((ok, no) => {
     const fail = text => { worker.terminate(); worker = null; no(new Error(text)); };
     worker.onerror = e => fail(e.message || 'worker failed');
-    worker.onmessage = ({ data: d }) => { if (d.type === 'progress') status(`${d.stage} ${Math.round(d.p * 100)}%`); else if (d.type === 'fail') fail(d.text); else ok(d); };
+    worker.onmessage = ({ data: d }) => { if (d.type === 'progress') status(`${d.stage} ${Math.round(d.p * 100)}%`); else if (d.type === 'fail') fail(d.text); else if (d.final) ok(d); };
     worker.postMessage(msg, transfer);
   });
 }
@@ -39,14 +39,14 @@ async function pixels(src) {
   const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(pic, 0, 0, w, h); pic.close();
   return { px: g.getImageData(0, 0, w, h).data, w, h, url: URL.createObjectURL(blob) };
 }
-async function run(sources, tier) {
+async function run(sources, tier, type = 'seen') {
   const results = [];
   for (const [i, src] of sources.entries()) {
     const name = typeof src === 'string' ? src : src.name;
     try {
       const { url, ...crop } = await pixels(src), t0 = performance.now();
-      const d = await ask({ type: 'start', tier, threads: 1, top: 5, targets: [{ ref: i, type: 'seen', outdoors: true, crops: [crop] }] }, [crop.px.buffer]);
-      const r = d.results[0], row = { image: name, level: r.level, top: r.choices.map(c => ({ name: c.name, p: c.p })), ms: Math.round(performance.now() - t0), loadMs: d.loadMs, memory: await memory() };
+      const d = await ask({ type: 'start', tier, threads: 1, top: 5, targets: [{ ref: i, type, outdoors: true, crops: [crop] }] }, [crop.px.buffer]);
+      const r = d.results[0], row = { image: name, level: r.level, sim: r.sim, top: r.choices.map(c => ({ name: c.name, family: c.family, p: c.p })), words: r.words, firstMs: d.firstMs, ms: Math.round(performance.now() - t0), loadMs: d.loadMs, memory: await memory() };
       results.push(row);
       const div = document.createElement('div'), img = Object.assign(new Image(), { src: url, alt: '' }), pre = document.createElement('pre'); pre.textContent = `${name}\n${row.level}\n${row.top.map(t => `${(t.p * 100).toFixed(1)}%  ${t.name}`).join('\n')}\n${row.ms} ms (model ready after ${row.loadMs} ms)${row.memory ? `\n${Math.round(row.memory.bytes / 1e6)} MB, ${row.memory.from}` : ''}`; div.append(img, pre); $('#out').append(div);
     } catch (e) { results.push({ image: name, error: String(e.message || e) }); }
@@ -55,19 +55,26 @@ async function run(sources, tier) {
   status('done'); return results;
 }
 // for the manager: await testRecognise(['photo.jpg', ...]) -> JSON
-window.testRecognise = (urls, tier = $('#tier').value) => queue = queue.catch(() => {}).then(() => run(urls, tier));
+// type 'clutter' says the picture is of a pile, as the scanner would
+window.testRecognise = (urls, tier = $('#tier').value, type = 'seen') => queue = queue.catch(() => {}).then(() => run(urls, tier, type));
 // Benchmark: real photos found on Wikimedia Commons by name, checked against the names we would accept (top 1 and top 3).
 const TERMS = { 'decorated Christmas tree indoors': /christmas tree/, 'barbecue grill backyard': /grill|barbecue|bbq|smoker/, 'pile of clothes on floor': /cloth|laundry|shirt|jean|sweater|jacket/, 'stack of books': /book/, 'upright piano': /piano|keyboard/, 'acoustic guitar': /guitar/, 'floor lamp': /lamp/, 'armchair': /armchair|chair|recliner/, 'sofa living room': /sofa|couch|loveseat|sectional/, 'bookcase': /book|shel/, 'wardrobe furniture': /wardrobe|armoire|closet|cabinet/, 'chest of drawers': /dresser|drawer|cabinet|nightstand|bureau/, 'office desk': /desk|table|workstation/, 'office chair': /chair/, 'bunk bed': /bunk|bed/, 'washing machine': /wash|dryer/, 'refrigerator kitchen': /fridge|refrigerator|freezer/, 'aquarium fish tank home': /aquarium|fish/, 'treadmill': /treadmill|exercise|elliptical/, 'exercise bike': /bike|exercise/, 'baby crib': /crib|cot|bassinet/, 'cat tree scratching post': /cat|scratch/, 'dog bed': /dog|pet/, 'patio umbrella table': /umbrella|patio|parasol/, 'fire pit': /fire/, 'hammock': /hammock/, 'garden planter pot': /plant|pot|flower/, 'bicycle': /bicycle|bike/, 'surfboard': /surf|paddle|board/, 'telescope': /telescope/, 'sewing machine': /sewing/, 'record player turntable': /record|turntable/, 'pool table': /pool|billiard/, 'grandfather clock': /clock/, 'ironing board': /iron/, 'stroller pram': /stroller|pram/ };
 async function find(term, n) { const r = await (await fetch('https://commons.wikimedia.org/w/api.php?origin=*&format=json&action=query&generator=search&gsrnamespace=6&gsrlimit=' + n + '&prop=imageinfo&iiprop=url&iiurlwidth=512&gsrsearch=' + encodeURIComponent('filetype:bitmap ' + term))).json(); return Object.values(r.query?.pages || {}).sort((a, b) => a.index - b.index).map(p => p.imageinfo?.[0]?.thumburl).filter(Boolean); }
 window.benchmark = async (each = 3, tier = $('#tier').value) => {
-  const rows = []; let n = 0, one = 0, three = 0, sure = 0, sureOk = 0;
+  const rows = [], scored = []; let n = 0, one = 0, three = 0, sure = 0, sureOk = 0, asked = 0, askedOk = 0;
   for (const [term, ok] of Object.entries(TERMS)) {
     let urls = []; try { urls = await find(term, each); } catch (e) { rows.push(`${term}: search failed ${e.message}`); }
-    for (const r of await window.testRecognise(urls, tier)) {
-      if (r.error) { rows.push(`${term}: ${r.error}`); continue; } const t = r.top.map(c => c.name.toLowerCase()), a = ok.test(t[0]), b = t.slice(0, 3).some(x => ok.test(x)); n++; one += a; three += b; if (r.level === 'sure') { sure++; sureOk += a; }
-      rows.push(`${a ? 'YES ' : b ? 'top3' : 'NO  '} ${term} -> ${r.top.slice(0, 3).map(c => `${c.name} ${Math.round(c.p * 100)}%`).join(', ')} [${r.level}] ${r.ms} ms`);
+    for (const r of await window.testRecognise(urls, tier, /^(pile|stack) of/.test(term) ? 'clutter' : 'seen')) {
+      if (r.error) { rows.push(`${term}: ${r.error}`); continue; }
+      // right by family: the shown name or its family's name is one we would accept
+      const hit = c => ok.test(c.name.toLowerCase()) || ok.test(c.family.toLowerCase()), a = !!r.top[0] && hit(r.top[0]), b = r.top.slice(0, 3).some(hit); n++; one += a; three += b;
+      if (r.level === 'sure') { sure++; sureOk += a; } if (r.level === 'ask') { asked++; askedOk += b; }
+      scored.push({ p: r.top[0]?.p || 0, p2: r.top[1]?.p || 0, sim: r.sim, a });
+      rows.push(`${a ? 'YES ' : b ? 'top3' : 'NO  '} ${term} -> ${r.top.slice(0, 3).map(c => `${c.name} ${Math.round(c.p * 100)}%`).join(', ')} [${r.level}] sim ${r.sim} ${r.ms} ms`);
     }
-    $('#score').textContent = `photos ${n} | first guess right ${one} | in top three ${three} | said "sure" ${sure}, right ${sureOk}\n` + rows.join('\n');
+    // what other thresholds would have done, to tune RULES in js/recognise.js (size checks not included)
+    const table = [2, 3].flatMap(lead => [.25, .35, .45, .55, .65].map(t => { const s = scored.filter(x => x.p >= t && x.p >= lead * x.p2 && x.sim >= .2); return `sure ${t} lead ${lead}: ${s.length} said, ${s.filter(x => x.a).length} right`; }));
+    $('#score').textContent = `photos ${n} | by family: first right ${one}, in top three ${three} | "sure" ${sure}, right ${sureOk} | asked ${asked}, right one offered ${askedOk}\n` + rows.join('\n') + '\n\n' + table.join('\n');
   }
   status('benchmark finished'); return $('#score').textContent;
 };

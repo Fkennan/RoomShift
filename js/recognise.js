@@ -2,7 +2,7 @@
 // An open-vocabulary image-text model (TinyCLIP ViT-39M/16, MIT licence, one 85 MB file, run with the same plain
 // WebAssembly build of ONNX Runtime as the scanner) compares small crops of each thing with every word in vocab.js.
 // Each word's numbers are worked out once, on the phone, and kept. Pictures never leave the phone.
-import { WORDS, lookup } from './vocab.js';
+import { WORDS, SUPPORT, lookup } from './vocab.js';
 
 const HF = 'https://huggingface.co/onnx-community/';
 const repo = (name, bytes, o) => ({ id: name, url: `${HF}${name}/resolve/main/onnx/model_uint8.onnx`, vocab: `${HF}${name}/resolve/main/vocab.json`, merges: `${HF}${name}/resolve/main/merges.txt`, bytes, ...o });
@@ -12,9 +12,15 @@ export const MODELS = {
   small: repo('TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX', 24.3e6, { askOnly: true }),
 };
 export const SIDE = 224, MEAN = [.48145466, .4578275, .40821073], STD = [.26862954, .26130258, .27577711];
-export const RULES = { sure: .55, lead: 2.5, ask: .15, floorSim: .18, sureSim: .2, mine: .92, scale: 100 };
-export const CORE = 700, BATCH = 48, QUESTIONS = 5;
-export const prompt = name => `a photo of a ${name}.`;
+// Tuning. sure, lead and ask are about a family's share of the answer (see vocab.js): tune them with lab/recognise.html.
+export const RULES = { sure: .45, lead: 2, ask: .12, floorSim: .18, sureSim: .2, mine: .92, scale: 100,
+  members: 4, support: .3, standOut: .7, pileFurniture: .3 };
+export const CORE = 700, BATCH = 32, QUESTIONS = 5;
+// Each word's numbers are the average over these wordings. Change PROMPT_SET when they change, so kept numbers are redone.
+export const PROMPTS = [n => `a photo of a ${n}.`, n => `a ${n} in a room.`, n => `a photo of a ${n} at home.`];
+export const PILE_PROMPTS = [n => `a messy pile of ${n} on the floor.`, n => `${n} lying on the floor.`, n => `a photo of a pile of ${n}.`];
+export const PROMPT_SET = 'p2';
+const PILES = new Set(['books', 'clothing', 'toys', 'shoes', 'bags', 'bedding', 'dishes', 'paper', 'tools']);
 
 /* ---------- picture -> numbers ---------- */
 // Bicubic weights for shrinking or growing one line, smoothing over all the pixels that fall in one spot (as PIL does).
@@ -78,21 +84,26 @@ export class Namer {
     if (out.logits_per_image) { const c = dot(v, unit(out.text_embeds.data)), s = out.logits_per_image.data[0] / c; if (Math.abs(c) > .05 && s > 1 && s < 200) this.scale = s; }
     return v;
   }
-  async words(names) {
-    this.blank ||= new Float32Array(3 * SIDE * SIDE); const out = await this.run(this.blank, names.map(n => this.tok.ids(prompt(n)))), d = out.text_embeds.data, D = d.length / names.length;
-    return names.map((_, i) => unit(d.subarray(i * D, (i + 1) * D)));
+  async words(names, prompts = PROMPTS) {
+    this.blank ||= new Float32Array(3 * SIDE * SIDE); const seqs = names.flatMap(n => prompts.map(p => this.tok.ids(p(n)))), out = await this.run(this.blank, seqs), d = out.text_embeds.data, D = d.length / seqs.length;
+    return names.map((_, i) => { const sum = new Float32Array(D); for (let j = 0; j < prompts.length; j++) { const v = unit(d.subarray((i * prompts.length + j) * D, (i * prompts.length + j + 1) * D)); for (let k = 0; k < D; k++) sum[k] += v[k]; } return unit(sum); });
   }
 }
-// Fill vecs (word name -> numbers) in the order of the list, taking kept ones from the store. Stops early if the model
-// fails part way, as long as the common words are in.
-export async function embed(namer, words, store, vecs, onProgress = () => {}) {
-  const kept = await store.getAll().catch(() => new Map()), todo = [];
-  for (const w of words) { const v = kept.get(w.name); if (v) vecs.set(w.name, v); else todo.push(w.name); }
+// Fill vecs (key -> numbers) in the order of the list, taking kept ones from the store. Piles have their own wordings,
+// kept under 'pile:name'.
+export async function embed(namer, words, store, vecs, onProgress = () => {}, pile = false) {
+  const kept = await store.getAll().catch(() => new Map()), todo = [], key = n => pile ? 'pile:' + n : n;
+  for (const w of words) { const v = kept.get(key(w.name)); if (v) vecs.set(key(w.name), v); else todo.push(w.name); }
   for (let i = 0; i < todo.length; i += BATCH) {
-    const names = todo.slice(i, i + BATCH); let v; try { v = await namer.words(names); } catch (e) { if (vecs.size >= Math.min(CORE, words.length)) return false; throw e; }
-    names.forEach((n, j) => vecs.set(n, v[j])); await store.put(names.map((n, j) => [n, v[j]])).catch(() => {}); onProgress(Math.min(1, (i + BATCH) / todo.length));
+    const names = todo.slice(i, i + BATCH), v = await namer.words(names, pile ? PILE_PROMPTS : PROMPTS);
+    names.forEach((n, j) => vecs.set(key(n), v[j])); await store.put(names.map((n, j) => [key(n), v[j]])).catch(() => {}); onProgress(Math.min(1, (i + BATCH) / todo.length));
   }
-  return true;
+}
+// The words to have ready first: the ones the person added, then everyday things and families, then the list's order.
+export function firstWords(words, most = CORE) {
+  const first = words.filter(w => w.own || w.background || (w.prior || 1) > 1), set = new Set(first);
+  for (const w of words) { if (set.size >= most) break; set.add(w); }
+  return [...set];
 }
 
 /* ---------- choosing ---------- */
@@ -108,13 +119,28 @@ export function sizeFit(word, t) {
   if (word.outdoor && !t.outdoors) f *= .4;
   return f;
 }
-// Crop vectors against all words: the chance of each, averaged over the crops, weighed by size. Best first.
-export function score(crops, words, vecs, t, scale = RULES.scale, top = 3) {
-  const list = words.filter(w => vecs.has(w.name)), p = new Float32Array(list.length), sim = new Float32Array(list.length);
-  for (const c of crops) { const s = Float32Array.from(list, w => dot(c, vecs.get(w.name))), q = softmax(s, scale); for (let i = 0; i < list.length; i++) { p[i] += q[i] / crops.length; sim[i] = Math.max(sim[i], s[i]); } }
-  let sum = 0; for (let i = 0; i < list.length; i++) sum += p[i] *= sizeFit(list[i], t);
-  return list.map((w, i) => ({ word: w, p: p[i] / (sum || 1), sim: sim[i] })).sort((a, b) => b.p - a.p).slice(0, top);
+// Crop vectors against all words: the chance of each, averaged over the crops, weighed by size and by how common the
+// thing is. Best first, all of them.
+export function scoreWords(crops, words, vecs, t, scale = RULES.scale) {
+  const pile = t?.type === 'clutter', vec = w => (pile && vecs.get('pile:' + w.name)) || vecs.get(w.name), list = words.filter(w => vec(w)), p = new Float32Array(list.length), sim = new Float32Array(list.length);
+  for (const c of crops) { const s = Float32Array.from(list, w => dot(c, vec(w))), q = softmax(s, scale); for (let i = 0; i < list.length; i++) { p[i] += q[i] / crops.length; sim[i] = Math.max(sim[i], s[i]); } }
+  let sum = 0; for (let i = 0; i < list.length; i++) sum += p[i] *= sizeFit(list[i], t) * (list[i].prior || 1) * (pile && list[i].base ? RULES.pileFurniture : 1);
+  return list.map((w, i) => ({ word: w, p: p[i] / (sum || 1), sim: sim[i] })).sort((a, b) => b.p - a.p);
 }
+// The words counted by family: a family's share is its best few members' together. word is the name to show: the plain
+// one, unless another member holds most of the family (a pile is always called by the plain name).
+export function families(ranked, t, top = 3) {
+  const by = new Map(), mass = new Map(ranked.map(r => [r.word.name, r.p]));
+  for (const r of ranked) { const f = r.word.family || r.word.name; let g = by.get(f); if (!g) by.set(f, g = { family: f, p: 0, sim: 0, members: [] }); if (g.members.length < RULES.members) { g.members.push(r); g.p += r.p; g.sim = Math.max(g.sim, r.sim); } }
+  for (const [f, hints] of Object.entries(SUPPORT)) { const g = by.get(f); if (g) g.p += Math.min(g.p, RULES.support * hints.reduce((s, n) => s + (mass.get(n) || 0), 0)); }
+  const all = [...by.values()].sort((a, b) => b.p - a.p), hints = new Set(SUPPORT[all[0]?.family] || []);
+  return all.filter(g => !hints.has(g.family)).slice(0, top).map(g => {
+    const best = g.members[0], own = g.members.reduce((s, m) => s + m.p, 0), plain = ranked.find(r => r.word.name === g.family);
+    const word = !plain || (t?.type !== 'clutter' && best.p >= RULES.standOut * own) ? best.word : plain.word;
+    return { word, family: g.family, p: g.p, sim: g.sim };
+  });
+}
+export const score = (crops, words, vecs, t, scale = RULES.scale, top = 3) => families(scoreWords(crops, words, vecs, t, scale), t, top);
 // 'sure': rename. 'ask': "Is this a ...?". 'unknown': "What is this?". 'keep': leave it as the scan had it.
 export function decide(best, t, askOnly = false) {
   const [a, b] = best; if (!a || a.word.background) return 'keep';
@@ -134,11 +160,12 @@ export function remembered(crops, learned, t) {
 // A unit vector as small text, to keep in the browser's storage: one byte a number, scaled by the largest.
 export const pack = v => { const m = Math.max(...Array.from(v, Math.abs)) || 1; return btoa(String.fromCharCode(...Array.from(v, x => Math.round(x / m * 127) & 255))); };
 export const unpack = s => unit(Array.from(atob(s), c => c.charCodeAt(0) << 24 >> 24));
+const round = x => Math.round(x * 1000) / 1000;
 export function resultFor(t, crops, words, vecs, learned, scale, askOnly, top) {
-  const best = score(crops, words, vecs, t, scale, top), mine = remembered(crops, learned, t), mean = unit(crops[0].map((_, i) => crops.reduce((s, c) => s + c[i], 0)));
+  const ranked = scoreWords(crops, words, vecs, t, scale), best = families(ranked, t, top), mine = remembered(crops, learned, t), mean = unit(crops[0].map((_, i) => crops.reduce((s, c) => s + c[i], 0)));
   const info = w => ({ name: w.name, base: w.base, store: w.store, fixed: w.fixed, holiday: w.holiday, h: w.h });
   const level = mine ? 'sure' : decide(best, t, askOnly), pick = mine ? lookup(mine) || { name: mine, base: '', store: '', h: 0 } : best[0]?.word;
-  return { ref: t.ref, level, mine: !!mine, ...(pick ? info(pick) : {}), choices: best.filter(c => !c.word.background).map(c => ({ ...info(c.word), p: Math.round(c.p * 1000) / 1000 })), vec: pack(mean) };
+  return { ref: t.ref, level, mine: !!mine, ...(pick ? info(pick) : {}), choices: best.filter(c => !c.word.background).map(c => ({ ...info(c.word), family: c.family, p: round(c.p) })), words: ranked.slice(0, 5).map(r => ({ name: r.word.name, p: round(r.p) })), sim: round(best[0]?.sim || 0), vec: pack(mean) };
 }
 // targets: [{ ref, type, w, d, h, crops: [{ px, w, h }] }]. Pictures are turned into numbers first and let go.
 export async function nameAll(namer, targets, { words = WORDS, store, learned = [], extra = [], askOnly = false, top = 3, post = () => {} }) {
@@ -147,9 +174,17 @@ export async function nameAll(namer, targets, { words = WORDS, store, learned = 
     const v = []; for (const c of t.crops) v.push(await namer.image(c.px, c.w, c.h)); t.crops = null; if (v.length) seen.push({ t, v }); post({ type: 'progress', stage: 'looking', p: (i + 1) / targets.length });
   }
   if (!seen.length) return [];
-  const own = extra.filter(n => !lookup(n)).map(name => ({ name, base: '', store: '', h: 0 })), all = [...own, ...words], vecs = new Map();
-  await embed(namer, all, store, vecs, p => post({ type: 'progress', stage: 'words', p }));
-  return seen.map(({ t, v }) => resultFor(t, v, all, vecs, learned, namer.scale, askOnly, top));
+  const own = extra.filter(n => !lookup(n)).map(name => ({ name, base: '', store: '', h: 0, own: true })), all = [...own, ...words], vecs = new Map(), piles = seen.some(s => s.t.type === 'clutter');
+  const results = () => seen.map(({ t, v }) => resultFor(t, v, all, vecs, learned, namer.scale, askOnly, top));
+  const ready = async (list, stage) => { await embed(namer, list, store, vecs, p => post({ type: 'progress', stage, p })); if (piles) await embed(namer, list.filter(w => PILES.has(w.store)), store, vecs, p => post({ type: 'progress', stage, p }), true); };
+  const core = firstWords(all); await ready(core, 'words');
+  if (core.length < all.length) {
+    const kept = await store.getAll().catch(() => new Map()), have = all.every(w => kept.has(w.name));
+    // name with the common words straight away; the rest follow in the background and may improve on it
+    if (!have) post({ type: 'result', final: false, results: results() });
+    try { await ready(all, 'more words'); } catch (e) { post({ type: 'progress', stage: 'stopped early', p: 1 }); }
+  }
+  return results();
 }
 
 /* ---------- the worker itself ---------- */
@@ -189,16 +224,17 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
   const Mem = WebAssembly.Memory;
   WebAssembly.Memory = function (o) { if (o && o.shared && o.maximum > 16384) { for (const max of [16384, 8192]) { try { return new Mem({ ...o, maximum: max }); } catch { /* try smaller */ } } } return new Mem(o); };
   WebAssembly.Memory.prototype = Mem.prototype;
-  const post = m => self.postMessage(m);
+  const send = m => self.postMessage(m);
   let kept = null; // the lab page asks more than once; the app's worker is closed after one job
   self.onmessage = async ({ data: d }) => {
     if (d.type !== 'start') return;
     try {
-      const t0 = performance.now();
+      const t0 = performance.now(); let firstMs = 0;
+      const post = m => { if (m.type === 'result') { firstMs = Math.round(performance.now() - t0); send({ ...m, firstMs }); } else send(m); };
       // if the normal model will not start here (not a download problem), try the small one
       if (kept?.tier !== d.tier) kept = { tier: d.tier, ...await load(d.tier, d.threads, post).catch(e => { if (d.tier === 'small' || /download|fetch|network|load failed/i.test(String(e?.message))) throw e; return load('small', d.threads, post); }) }; const { namer, M } = kept, loaded = performance.now() - t0;
-      const results = await nameAll(namer, d.targets, { store: wordStore(M.id), learned: d.learned, extra: d.extra, askOnly: M.askOnly, top: d.top, post });
-      post({ type: 'result', results, loadMs: Math.round(loaded), ms: Math.round(performance.now() - t0) });
-    } catch (e) { post({ type: 'fail', text: String(e?.message || e) }); }
+      const results = await nameAll(namer, d.targets, { store: wordStore(M.id + '|' + PROMPT_SET), learned: d.learned, extra: d.extra, askOnly: M.askOnly, top: d.top, post });
+      send({ type: 'result', final: true, results, loadMs: Math.round(loaded), firstMs: firstMs || Math.round(performance.now() - t0), ms: Math.round(performance.now() - t0) });
+    } catch (e) { send({ type: 'fail', text: String(e?.message || e) }); }
   };
 }

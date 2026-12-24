@@ -76,8 +76,9 @@ export function setName(r, q, c) {
 export const namesOf = (r, targets) => new Map(targets.filter(t => t.ref.t === 'item').map(t => [t.ref.id, itemOf(r, t.ref)?.name]));
 export function applyResults(r, targets, results, was = new Map()) {
   const ask = [];
+  const done = new Set(r.answered || []);
   results.forEach(res => {
-    const t = targets.find(t => t.ref === res.ref || JSON.stringify(t.ref) === JSON.stringify(res.ref)); if (!t) return;
+    const t = targets.find(t => t.ref === res.ref || JSON.stringify(t.ref) === JSON.stringify(res.ref)); if (!t || done.has(JSON.stringify(t.ref))) return;
     if (t.ref.t === 'item') { const it = itemOf(r, t.ref); if (!it || it.user || (was.has(it.id) && was.get(it.id) !== it.name)) return; }
     const q = { ref: t.ref, w: t.w, d: t.d, h: t.h, where: t.where, vec: res.vec };
     if (res.level === 'sure') setName(r, q, res);
@@ -86,6 +87,25 @@ export function applyResults(r, targets, results, was = new Map()) {
   // the likeliest few only: nobody wants a long quiz
   r.asks = ask.sort((a, b) => (b.level === 'ask') - (a.level === 'ask') || b.p - a.p).slice(0, 5).map((q, key) => ({ ...q, key }));
   r.stuff = stuffOf(r);
+}
+// Names can arrive twice (common words first, then all of them). Between the two, what the first round changed is put
+// back, except where the person has since had a say.
+export function rounds(r, targets) {
+  const fields = ['name', 'type', 'kind', 'locked', 'thing', 'store'], copy = o => Object.fromEntries(fields.map(f => [f, o[f]]));
+  const find = ref => itemOf(r, ref) || pileOf(r, ref) || (ref.t === 'seen' ? r.items.find(i => i.seen === `${ref.x},${ref.y}`) : null);
+  const before = new Map(), left = new Map(); for (const t of targets) { const o = find(t.ref); if (o && t.ref.t !== 'seen') before.set(t.ref, copy(o)); }
+  return (results, was) => {
+    for (const t of targets) {
+      const o = find(t.ref), mine = left.get(t.ref); if (!o || mine === undefined) continue;
+      if (o.user || o.name !== mine) continue; // renamed or answered since
+      if (t.ref.t === 'seen') r.items.splice(r.items.indexOf(o), 1);
+      else { for (const [f, v] of Object.entries(before.get(t.ref))) if (v === undefined) delete o[f]; else o[f] = v; }
+    }
+    // things the person changed themselves are left alone from here on
+    const touched = targets.filter(t => left.has(t.ref) && (o => o && (o.user || o.name !== (before.get(t.ref)?.name)))(find(t.ref))).map(t => JSON.stringify(t.ref));
+    applyResults(r, targets, results.filter(x => !touched.includes(JSON.stringify(x.ref))), was);
+    for (const t of targets) { const o = find(t.ref); left.set(t.ref, o?.name); }
+  };
 }
 // Counts by kind of storage, for the ideas: piles on the floor and named things that need a home. count is the number of
 // piles or things seen, not the number of objects in a pile.
@@ -97,9 +117,10 @@ export function stuffOf(r) {
 }
 // The person's answer. name may be one of the choices, any text of their own, or '' for "skip".
 export function answer(db, r, key, name) {
-  const q = (r.asks || []).find(q => q.key === key); if (!q) return false; r.asks = r.asks.filter(x => x !== q); name = String(name || '').trim().slice(0, 28); if (!name) return false;
+  const q = (r.asks || []).find(q => q.key === key); if (!q) return false; r.asks = r.asks.filter(x => x !== q); r.answered = [...(r.answered || []), JSON.stringify(q.ref)]; name = String(name || '').trim().slice(0, 28); if (!name) return false;
   const w = lookup(name), c = q.choices.find(c => c.name.toLowerCase() === name.toLowerCase()) || w || { name, base: '', store: '' };
   if (!setName(r, q, c)) return false; const it = itemOf(r, q.ref); if (it) it.user = true;
+  const pile = pileOf(r, q.ref); if (pile) pile.user = true;
   r.stuff = stuffOf(r); if (q.vec) db.learned = [...(db.learned || []).filter(m => m.v !== q.vec), { name: c.name, v: q.vec }].slice(-200);
   return true;
 }
@@ -133,19 +154,20 @@ export async function nameRoom(r, targets, shots, hooks) {
     // leaving or hiding the app is not a crash
     const seen = () => mark(typeof document === 'undefined' || !document.hidden), gone = () => mark(false);
     mark(true); globalThis.addEventListener?.('pagehide', gone); globalThis.document?.addEventListener('visibilitychange', seen);
-    let told = false;
+    let told = false, shown = 0; const apply = rounds(r, targets);
+    const use = d => { if (me.stopped || !db.rooms.includes(r)) return; apply(d.results, was); shown++; save(); render(); };
     const d = await new Promise(done => {
       const w = hooks.worker(); let dog; const end = v => { clearTimeout(dog); w.terminate(); done(v); }, pet = () => { clearTimeout(dog); dog = setTimeout(() => end({ type: 'fail', text: 'no answer' }), 180000); };
       me.end = () => end({ type: 'stopped' });
       w.onerror = e => end({ type: 'fail', text: e.message || 'worker failed' });
-      w.onmessage = ({ data }) => { if (data.type !== 'progress') return end(data); pet(); if (data.stage === 'download' && data.p < 1 && !told) { told = true; toast('Getting the naming model, one time only. About 85 MB.'); } };
+      w.onmessage = ({ data }) => { if (data.type === 'result' && !data.final) { pet(); return use(data); } if (data.type !== 'progress') return end(data); pet(); if (data.stage === 'download' && data.p < 1 && !told) { told = true; toast('Getting the naming model, one time only. About 85 MB.'); } };
       pet(); const list = crops.map(out);
       w.postMessage({ type: 'start', tier, threads: 1, targets: list, learned: db.learned || [], extra: (db.learned || []).map(m => m.name) }, list.flatMap(t => t.crops.map(c => c.px.buffer)));
     });
     mark(false); globalThis.removeEventListener?.('pagehide', gone); globalThis.document?.removeEventListener('visibilitychange', seen);
     if (d.type === 'fail') { log('naming: ' + d.text); return; }
     if (d.type !== 'result' || me.stopped || !db.rooms.includes(r)) return;
-    applyResults(r, targets, d.results, was); log(`named ${d.results.filter(x => x.level === 'sure').length} of ${d.results.length} things, ${r.asks.length} to ask about, ${Math.round(d.ms / 1000)} s`); save(); render();
+    use(d); log(`named ${d.results.filter(x => x.level === 'sure').length} of ${d.results.length} things, ${r.asks.length} to ask about, ${Math.round(d.firstMs / 1000)} s${shown > 1 ? `, all words after ${Math.round(d.ms / 1000)} s` : ''}`);
   } catch (e) { log('naming: ' + (e?.message || e)); } finally { shots?.drop(); if (job === me) job = null; }
 }
 function thumb(c) { const k = Object.assign(document.createElement('canvas'), { width: c.w, height: c.h }); k.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.px), c.w, c.h), 0, 0); return k.toDataURL('image/jpeg', .7); }
