@@ -111,5 +111,44 @@ V('', 14, '', '', 'wall-mounted bike:42|skate rack:30|paper lantern:14|hanging l
 const BASE = { piano: ['piano', 'upright piano', 'grand piano', 'digital keyboard'], treadmill: ['treadmill', 'exercise bike', 'elliptical trainer'], bike: ['bicycle', 'kids bicycle', 'mountain bike', 'road bike'], lamp: ['floor lamp', 'arc lamp'], bin: ['trash can', 'step bin'],
   plant: ['potted plant', 'house plant', 'cactus', 'bonsai tree', 'fern', 'snake plant', 'fiddle leaf fig', 'indoor palm tree', 'artificial plant', 'orchid', 'succulent'] };
 for (const [base, names] of Object.entries(BASE)) for (const w of WORDS) if (names.includes(w.name)) w.base = base;
+// Plain names for whole families (see FAMILIES).
+V('', 8, 'clothing', '', 'clothes'); V('', 8, 'books', '', 'books'); V('', 8, 'toys', '', 'toys'); V('', 6, 'shoes', '', 'shoes'); V('', 14, 'bags', '', 'bags'); V('', 40, '', '', 'guitar'); V('chair', 34, '', '', 'chair'); V('', 30, '', '', 'lamp'); V('', 8, 'dishes', '', 'dishes'); V('box', 14, 'paper', '', 'boxes'); V('', 8, '', '', 'dog bed');
 export const BY_NAME = new Map(WORDS.map(w => [w.name.toLowerCase(), w]));
 export const lookup = name => BY_NAME.get(String(name).trim().toLowerCase()) || null;
+
+/* ---------- families ---------- */
+// Near-synonyms split the model's answer between them, so they are counted together and shown under one plain name
+// (the first), unless one of the others clearly stands out. Words in no family are a family of one.
+const FAMILIES = [
+  'Christmas tree|artificial Christmas tree', 'Christmas wreath|holiday garland', 'jack-o-lantern|carved pumpkin|pumpkin bucket',
+  'piano|upright piano|grand piano|digital keyboard', 'guitar|acoustic guitar|electric guitar|bass guitar', 'violin|viola', 'drum set|snare drum|bass drum', 'bongo drums|conga drum|djembe',
+  'barbecue grill|charcoal grill|griddle grill|smoker grill', 'fire pit|chiminea', 'patio umbrella|beach umbrella',
+  'clothes|pile of clothes|folded clothes|dirty laundry|clothes on hangers|clothes drying on rack|ironing pile|jacket|coat|hoodie|sweater|shirt|t-shirt|jeans|pants|shorts|dress|skirt|socks|underwear|pajamas|cardigan|blazer|parka|puffer jacket|fleece|leggings|sweatpants|blouse|polo shirt|tank top|uniform|baby clothes|gym clothes|windbreaker|overalls|jumpsuit',
+  'books|book|stack of books|pile of books|row of books|textbook|paperback novels|coffee table books|cookbook|comic books|board book|encyclopedia set|bookends|atlas',
+  'magazines|stack of magazines|newspapers|newspaper stack', 'toys|pile of toys', 'shoes|pair of shoes|pile of shoes|sneakers|sandals|loafers|dress shoes|oxford shoes', 'boots|winter boots|rain boots|work boots|hiking boots|ankle boots|cowboy boots',
+  'bags|shopping bags|paper grocery bag|tote bag', 'suitcase|luggage', 'backpack|hiking backpack|rolling backpack', 'handbag|purse|clutch bag|satchel', 'dishes|dirty dishes|stack of plates|plate|bowl',
+  'stuffed animal|teddy bear|plush dog|plush bunny|plush dinosaur|giant stuffed bear', 'building blocks|LEGO bricks|wooden blocks|magnetic tiles',
+  'boxes|cardboard box|stack of cardboard boxes|moving boxes|shipping package', 'storage box|plastic storage tote|storage basket|fabric storage bin|stackable bins',
+  'blanket|folded blankets|quilt|comforter|duvet|weighted blanket', 'pillow|throw pillow|pile of pillows|cushion', 'towel|bath towel|pile of towels|beach towel',
+  'bed|mattress', 'crib|toddler bed|bassinet', 'bunk bed|loft bed', 'nightstand|bedside table', 'dresser|chest of drawers|drawer unit', 'wardrobe|armoire|closet|portable fabric closet',
+  'bookcase|bookshelf|shelving unit|cube shelf|ladder shelf|wire shelving rack|storage rack', 'cabinet|display cabinet|china cabinet|curio cabinet|hutch|linen cabinet|pantry cabinet', 'sideboard|buffet cabinet|credenza',
+  'desk|writing desk|computer desk|corner desk', 'dining table|kitchen table', 'coffee table|magazine table', 'side table|end table|pedestal table', 'folding table|card table|craft table',
+  'chair|dining chair|folding chair|plastic chair|stacking chair|wicker chair', 'office chair|desk chair|gaming chair', 'armchair|recliner|lounge chair|glider chair', 'couch|sofa|loveseat|sectional sofa|sleeper sofa|settee',
+  'stool|bar stool|step stool', 'ottoman|pouf|footstool', 'bench|entryway bench|storage bench|shoe bench|hall bench',
+  'television|flat screen TV|TV stand|media console', 'computer monitor|curved monitor|all-in-one computer', 'refrigerator|mini fridge|upright freezer|chest freezer', 'stove|kitchen range|oven', 'washing machine|clothes dryer|stacked washer and dryer',
+  'bathroom vanity|pedestal sink|sink|utility sink', 'lamp|floor lamp|table lamp|desk lamp|arc lamp', 'potted plant|house plant|artificial plant|monstera|rubber plant|ficus|dracaena|fiddle leaf fig', 'framed picture|painting|wall art|picture frame|canvas print',
+  'mirror|full length mirror|vanity mirror', 'wall clock|cuckoo clock|neon clock', 'trash can|wastebasket|step bin|wheeled trash cart', 'bicycle|mountain bike|road bike|bmx bike', 'exercise bike|spin bike|air bike', 'treadmill|elliptical trainer', 'aquarium|fish tank|fishbowl',
+  'dog bed|pet bed', 'cat tree|scratching post', 'surfboard|bodyboard|skimboard|paddleboard', 'vacuum cleaner|shop vacuum', 'record player|turntables|turntable cabinet', 'billiard table|poker table', 'stroller|pet stroller', 'ladder|step ladder',
+];
+// Things that hint at another family without being it. They add a little to it, never more than its own words have.
+export const SUPPORT = { 'Christmas tree': ['tree skirt', 'tinsel', 'Christmas ornaments box', 'Christmas lights', 'tree stand'] };
+// How common a word is at home. Common things need less evidence, odd ones more.
+export const COMMON = 2, RARE = .3;
+const RARE_WORDS = 'balalaika|sitar|zither|dulcimer|lyre|ocarina|pan flute|didgeridoo|kalimba|theremin|melodica|concertina|autoharp|lute|bagpipes|sousaphone|euphonium|timpani|gong|handbells|steel drum|tabla drums|marimba|harp|piccolo|meat slicer|commercial mixer|church altar|pulpit|baptismal font|church pew|candle stand|nativity scene|kinara|menorah|chef hat|chef coat|graduation gown|choir robe|kimono|sari|turban|mascot costume|suit of armor|totem carving|astrolabe|abacus|taxidermy|hunting trophy antlers|fossil|beekeeping suit|reacher grabber|barber chair|dentist chair|hospital bed|exam table|stretcher|IV pole|autoclave|centrifuge|fume hood|eyewash station|kiln|loom|pottery wheel|forklift|pallet jack|engine hoist|gondola shelving|queue barrier post|slot machine|ATM|ticket machine|jukebox|pinball machine|arcade machine|photo booth|claw machine|gumball machine|bakery rack|deli counter|pastry display case|sheet pan rack|wire dunnage rack|grease trap|mop sink|steam table|prep table|beer pump|keg cooler|soft serve machine|key cutting machine|pommel horse|boxing ring|fencing mask|wicket stumps|cricket bat|horse saddle|horse bridle|saddle stand|chicken coop|fire escape|fire pole|bollard|parking meter|fire hydrant|construction barrier|dumpster|well pump|weather vane|scarecrow|tombstone decoration|quinceanera dress|wedding dress|pinata|server rack|mining rig|oscilloscope|plotter|darkroom enlarger|print press|screen printing frame|spinning wheel|glass cutter|tattoo machine|phlebotomy chair|defibrillator case|sharps container|hockey goal|lacrosse goal|archery bow|sword|replica shield|mannequin|dress form|anatomy model|periodic table poster|lectern|podium|reception desk|checkout counter|vending machine|urinal|bidet|hand truck ramp|scaffolding|cement mixer|drywall lift|parts washer|transmission|engine block|oil drum|fuel drum';
+const rare = new Set(RARE_WORDS.split('|'));
+// Common: the plain name of a household family, and these.
+const COMMON_WORDS = 'microwave|toaster|coffee maker|television|computer monitor|laptop|printer|backpack|suitcase|pillow|blanket|towel|rug|curtain|mirror|wall clock|vase|potted plant|trash can|laundry basket|vacuum cleaner|broom|mop|ironing board|fan|electric fan|space heater|radiator|fireplace|bathtub|toilet|dishwasher|dining table|wrapped presents|wheelchair|high chair|rocking chair|stroller|skateboard|ladder|bucket|toolbox|cooler';
+const common = new Set(COMMON_WORDS.split('|'));
+for (const w of WORDS) { w.family = w.name; w.prior = rare.has(w.name) ? RARE : common.has(w.name) ? COMMON : 1; }
+for (const f of FAMILIES) { const names = f.split('|'); for (const n of names) { const w = lookup(n); if (!w) continue; w.family = names[0]; if (!rare.has(w.name)) w.prior = COMMON; } }
+export const familyNames = f => (FAMILIES.find(x => x.split('|')[0] === f) || f).split('|');
