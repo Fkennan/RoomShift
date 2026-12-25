@@ -160,6 +160,7 @@ const SCEN = {
     const S = await open('main', { kind: 'bench', room: 'bedroom', mode: 'walk', seed: 1 }); await S.shot('home'); await S.shot('home-full', true); await S.layout('home');
     const sim = await S.build(), h = Math.round(sim.camH / .84), typed = await scan(S, { height: `${Math.floor(h / 12)} ft ${h % 12} in`, typo: true }); await S.check(typed);
     const pg = S.pg;
+    if (await pg.$('#view [data-names]')) { await S.shot('naming-offer'); await pg.click('#view [data-names="yes"]'); await pg.waitForTimeout(2500); } else S.bad('the download was not offered first');
     // naming questions, one at a time
     for (let i = 0; i < 6; i++) { if (!await pg.$('#view .note h3')) break; await pg.evaluate(() => document.querySelector('#view .note h3').scrollIntoView()); await S.shot('naming'); S.say('naming: ' + (await S.text('#view .note:has(h3)')).replace(/\n+/g, ' / '));
       if (i === 0) await pg.click('#view .note [data-say] >> nth=0'); else if (i === 1) { await pg.click('#view .note [data-other]'); await S.shot('naming-other'); await pg.fill('#sheet [name="what"]', 'Piano'); await pg.click('#sheet .main'); } else { await pg.evaluate(() => scrollTo(0, 120)); await pg.click('#view .note [data-say][data-name=""]'); if (await pg.$('.busy')) S.bad('Skip on a naming question started the planner again'); } await pg.waitForTimeout(700); await settled(S); }
@@ -211,7 +212,8 @@ const SCEN = {
     await pg.evaluate(() => { window.fake.camera = 'ok'; window.fake.motion = 'no'; }); await pg.click('[data-do="on"]'); await pg.waitForTimeout(3500); await S.shot('no-motion'); S.say(await S.text('#scan')); await pg.click('#scan [data-s="close"]');
     // naming cannot be downloaded: the room must still be complete and nothing asked
     await pg.reload(); await pg.waitForTimeout(500); await S.build(); await pg.evaluate(() => window.fake.naming = 'fail'); await scan(S, { stop: 'tape', shots: [] }); await S.check({}); await pg.waitForTimeout(2000);
-    if (await pg.$('#view .note h3')) S.bad('a naming question with no naming model'); S.say('log: ' + (await S.db()).log.filter(l => /nam/.test(l)).join(' | ')); await S.end();
+    if (await pg.$('#view [data-names]')) { await pg.click('#view [data-names="yes"]'); await pg.waitForTimeout(2500); }
+    if (await pg.$('#view .note [data-say]')) S.bad('a naming question with no naming model'); S.say('log: ' + (await S.db()).log.filter(l => /nam/.test(l)).join(' | ')); await S.end();
   },
 };
 const want = process.argv.slice(2);
