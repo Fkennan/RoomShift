@@ -1,6 +1,7 @@
 // Background worker for the scan's arithmetic. Frames queue up here in order, so none are lost while a long sum runs.
 import { Scan } from './scan.js';
 import { cam } from './path.js';
+import { report } from './place.js';
 import { OBJ } from './classes.js';
 import { targetsOf } from './crops.js';
 import { CATALOG } from './catalog.js';
@@ -16,14 +17,15 @@ function state() {
       .concat(out.clutter.map((c, k) => ({ id: 'c' + k, kind: 'clutter', ok: true, name: c.name, at, away: 0, it: { x: (c.x0 + c.x1) / 2, y: (c.y0 + c.y1) / 2, w: c.x1 - c.x0, d: c.y1 - c.y0, r: 0, h: 0 } }))) };
   // while scanning nothing is fitted yet: list the kinds of things seen in several views
   const cnt = new Map(); for (const fr of s.fit.frames) for (const o of fr.obs) { const I = OBJ[o.k]; if (I && I.group !== 'skip') { const n = I.group === 'clutter' ? 'things on the floor' : (CATALOG[I.type]?.label || I.type).toLowerCase(); cnt.set(n, (cnt.get(n) || 0) + 1); } }
+  const here = report(s); base.outdoor = here.outdoor; const poor = here.questions.find(q => q.id === 'light' || q.id === 'blurry') || null;
   base.seen = [...cnt].filter(([, v]) => v >= 12).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k]) => k);
   // what to ask while filming; worked out now and then, not for every view
-  if (s.fit.frames.length % 6 === 0) s.hinted = s.ask(true); base.ask = s.hinted || null; if (f) { base.room = { W: f.W, L: f.L, cuts: f.cuts || [], ...s.fit.openings(), items: out.items, clutter: out.clutter }; base.stand = dot(s.fit.place(s.here)); } return base;
+  if (s.fit.frames.length % 6 === 0) s.hinted = s.ask(true); base.ask = poor ? { ...poor, id: 'light' } : s.hinted || null; if (f) { base.room = { W: f.W, L: f.L, cuts: f.cuts || [], ...s.fit.openings(), items: out.items, clutter: out.clutter }; base.stand = dot(s.fit.place(s.here)); } return base;
 }
 function done() {
   const part = s.around, f = s.finish(), frames = s.fit.frames.length, floor = s.fit.frames.filter(r => r.ok).length, unc = f && s.fit.uncertainty(f);
   const out = f ? s.things.result() : null; let targets = []; try { if (f) targets = targetsOf(f, s.fit.frames, out); } catch (e) { console.warn('naming views: ' + e); }
-  last = { type: 'done', targets, part, frames, floor, f: f && { W: f.W, L: f.L, camH: f.camH, sd: f.sd, cuts: f.cuts || [], poly: f.poly || null, guessed: f.guessed || 0, taped: f.taped || null }, unc: unc && { W: unc.W, L: unc.L }, ask: f ? s.ask(false) : null, lens: cam.f, sure: s.path.info > 4000, openings: f ? s.fit.openings() : null, out };
+  last = { type: 'done', place: report(s), targets, part, frames, floor, f: f && { W: f.W, L: f.L, camH: f.camH, sd: f.sd, cuts: f.cuts || [], poly: f.poly || null, guessed: f.guessed || 0, taped: f.taped || null }, unc: unc && { W: unc.W, L: unc.L }, ask: f ? s.ask(false) : null, lens: cam.f, sure: s.path.info > 4000, openings: f ? s.fit.openings() : null, out };
   postMessage(last);
 }
 onmessage = ({ data: d }) => {

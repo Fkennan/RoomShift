@@ -285,8 +285,18 @@ export function cost(room, items, plan, orig) {
     for (const d of room.doors) { const o = inter(r, zone(room, d, d.width)); if (o > 4) hard += .6 + 2 * o / area(r); }
     if (k.front) { const s = clearShare(room, items, it, ahead(it, k.front), R); soft += 3 * (1 - s); if (s < .5) hard += .5 - s; }
     if (it.type === 'bed') { const s = sides(it, 22).map(z => clearShare(room, items, it, z, R, 'nightstand')); const m = Math.max(...s); if (m < .6) hard += .6 - m; }
-    if (k.wall) { const b = backGap(room, r, it.r); soft += k.wall * 2.5 * Math.min(b, 36) / 36 + (b > 1 && b < 16 ? k.wall * .5 : 0); }
-    for (const e of it.r % 2 ? [r.y0, room.L - r.y1] : [r.x0, room.W - r.x1]) if (k.wall && e > 1 && e < 12) soft += .35; // awkward sliver beside a wall
+    // outdoors, anything that burns stands well clear of the house, fences, railings and hedges, and of other things
+    const hot = it.outdoor === 'grill' || it.outdoor === 'firepit';
+    if (hot) {
+      const far = [r.y0, room.W - r.x1, room.L - r.y1, r.x0];
+      for (let s = 0; s < 4; s++) {
+        const e = (room.edges || []).find(q => q.side === s)?.kind; if (e === 'open' || e === 'edge') continue;
+        const want = 36, fits = ((s % 2 ? room.W - (r.x1 - r.x0) : room.L - (r.y1 - r.y0)) / 2) >= want, short = Math.max(0, want - far[s]) / want; if (fits) hard += short; else soft += 3 * short; if (e === 'house') soft += 2 * Math.max(0, 1 - far[s] / 120);
+      }
+      for (let b = 0; b < items.length; b++) if (b !== a) soft += 1.5 * Math.max(0, 1 - gap(r, R[b]) / 30);
+    }
+    if (k.wall && !hot) { const b = backGap(room, r, it.r); soft += k.wall * 2.5 * Math.min(b, 36) / 36 + (b > 1 && b < 16 ? k.wall * .5 : 0); }
+    for (const e of it.r % 2 ? [r.y0, room.L - r.y1] : [r.x0, room.W - r.x1]) if (k.wall && !hot && e > 1 && e < 12) soft += .35; // awkward sliver beside a wall
     if (it.h > 42) for (const w of room.windows) if (inter(r, zone(room, w, 12)) > 4) soft += 1.5;
     // whoever a 36 in walker can reach, a 24 in walker can too, so the cheaper test goes first
     { const z = k.front ? ahead(it, 10) : r; if (!reached(c.walk3(), c.g, z) && !reached(c.walk2(), c.g, z)) hard += .7; }

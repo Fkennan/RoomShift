@@ -8,6 +8,11 @@ import { OBJ, UNKNOWN, GROUPS, CLUTTER_NAME, clutterScore } from './classes.js';
 import { CATALOG, make, cat } from './catalog.js';
 import { keepIn, rect } from './engine.js';
 import { kindFor } from './furniture.js';
+import { look } from './live.js';
+
+// Outdoors the same shapes are other things: [catalog type, what it is, name].
+const OUTSIDE = { stove: ['other', 'grill', 'Grill'], dining: ['dining', 'table', 'Patio table'], desk: ['dining', 'table', 'Patio table'], coffee: ['coffee', 'lowtable', 'Low patio table'], chair: ['chair', 'seat', 'Patio chair'], armchair: ['armchair', 'seat', 'Lounge chair'],
+  couch: ['couch', 'sofa', 'Outdoor sofa'], bed: ['other', 'lounger', 'Lounger'], plant: ['plant', 'planter', 'Planter'], dresser: ['other', 'deckbox', 'Deck box'], wardrobe: ['other', 'deckbox', 'Storage cupboard'], washer: ['other', 'deckbox', 'Deck box'], counter: ['other', 'bar', 'Outdoor counter'] };
 
 const G = 3, NG = GROUPS.length, GI = Object.fromEntries(GROUPS.map((g, i) => [g, i])), RAD = Math.PI / 180, OTHER = GI.other, CLUT = GI.clutter;
 const info = k => OBJ[k] || UNKNOWN, med = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
@@ -102,7 +107,7 @@ export class Things {
       // which way it faces: back to the nearest wall when one is close, otherwise away from where it was seen from
       const gaps = [y0, W - x1, L - y1, x0], wall = gaps.indexOf(Math.min(...gaps)), r = gaps[wall] < 14 ? wall : backDir, w = r % 2 ? y1 - y0 : x1 - x0, dd = r % 2 ? x1 - x0 : y1 - y0;
       const kind = kindFor(t, x1 - x0, y1 - y0, h), it = make(kind || t, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: Math.round(Math.max(8, w)), d: Math.round(Math.max(6, dd)), h, r });
-      it.n = p.obs.length; it.hs = hs.length >= 2 ? med(hs) : null; it.hf = hf.length >= 2 ? med(hf) : null; it.atWall = gaps[r] < 2; items.push(it);
+      it.k0 = k0; it.fire = k0 === 49; it.n = p.obs.length; it.hs = hs.length >= 2 ? med(hs) : null; it.hf = hf.length >= 2 ? med(hf) : null; it.atWall = gaps[r] < 2; items.push(it);
     }
     // pieces of one kind that overlap or nearly touch are one piece seen in parts
     for (let again = true; again;) { again = false; for (let a = 0; a < items.length && !again; a++) for (let b = a + 1; b < items.length && !again; b++) {
@@ -115,11 +120,13 @@ export class Things {
       } } }
     for (const it of items) { const o = this.prev.find(q => q.type === it.type && Math.hypot(q.x - it.x, q.y - it.y) < 30); if (o) { it.id = o.id; this.prev = this.prev.filter(q => q !== o); } }
     this.items = items.sort((a, b) => b.n - a.n).slice(0, full ? 24 : 16); this.prev = this.items.map(i => ({ id: i.id, type: i.type, x: i.x, y: i.y })); this.clutter = merge(clutter).filter(q => !this.items.some(i => { const r = rect(i), cx = (q.x0 + q.x1) / 2, cy = (q.y0 + q.y1) / 2; return cx > r.x0 - 2 && cx < r.x1 + 2 && cy > r.y0 - 2 && cy < r.y1 + 2; })); // bedding on a bed, clothes on a chair: not floor clutter
+    const more = lying(fit.frames, k, PX, PY, W, L, full, this.items.map(rect)).filter(q => this.clutter.reduce((s, o) => s + Math.max(0, Math.min(q.x1, o.x1) - Math.max(q.x0, o.x0)) * Math.max(0, Math.min(q.y1, o.y1) - Math.max(q.y0, o.y0)), 0) < .4 * (q.x1 - q.x0) * (q.y1 - q.y0));
+    this.clutter = this.clutter.concat(more.sort((a, b) => b.area - a.area)).slice(0, 20);
     this.hts = this.items.filter(i => HEIGHT[i.type]).flatMap(i => { const [inch, sd] = HEIGHT[i.type], v = i.hs && inch > 50 ? i.hs : i.atWall && i.hf && ['counter', 'sink', 'stove', 'dishwasher'].includes(i.type) ? i.hf : 0; return v ? [[v, inch, sd]] : []; });
   }
   heights() { return this.hts; }
   result() {
-    const items = this.items.map(({ n, hs, hf, atWall, ...i }) => ({ ...i, locked: !!CATALOG[i.type].fixed })), room = this.room || { W: 144, L: 132, cuts: [] };
+    const items = this.items.map(({ n, hs, hf, atWall, k0, ...i }) => ({ ...i, locked: !!CATALOG[i.type].fixed })), room = this.room || { W: 144, L: 132, cuts: [] };
     const kitchen = items.some(i => ['fridge', 'stove', 'dishwasher'].includes(i.type));
     for (const i of items) { const to = kitchen && { desk: 'dining', shelf: 'counter', dresser: 'counter' }[i.type]; if (to) { Object.assign(i, { type: to, locked: !!CATALOG[to].fixed }); keepIn(room, i); } const k = kindFor(i.type, i.w, i.d, i.h); if (k) i.kind = k; else delete i.kind; i.name = cat(i).label; }
     for (const i of items) if (['chair', 'stool', 'coffee'].includes(i.type)) { // seats face their table, a coffee table faces away from its couch
@@ -127,6 +134,11 @@ export class Things {
       if (to && to[0] < 60) i.r = i.type === 'coffee' ? to[1].r : Math.abs(to[1].x - i.x) > Math.abs(to[1].y - i.y) ? (to[1].x > i.x ? 3 : 1) : (to[1].y > i.y ? 0 : 2);
       if (i.r % 2) [i.w, i.d] = [Math.max(i.w, i.d), Math.min(i.w, i.d)]; keepIn(room, i);
     }
+    if (this.outdoor) for (const i of items) {
+      const [type, what, name] = i.fire ? ['other', 'firepit', 'Fire pit'] : OUTSIDE[i.type] || [i.type, null, null]; if (!what) continue;
+      Object.assign(i, { type, outdoor: what, name, locked: false }); delete i.kind; keepIn(room, i);
+    }
+    for (const i of items) delete i.fire;
     const n = {}, c = {}; for (const i of items) n[i.type] = (n[i.type] || 0) + 1; for (const i of items) if (n[i.type] > 1) i.name += ' ' + (c[i.type] = (c[i.type] || 0) + 1);
     const small = {}, clutter = this.clutter.map(q => ({ ...q, name: CLUTTER_NAME[q.kind] || CLUTTER_NAME.other }));
     for (const q of clutter) { const s = small['floor ' + q.name] ||= { label: q.name, group: 'floor', area: 0, n: 0 }; s.n++; s.area += q.area / 144; }
@@ -145,8 +157,9 @@ function exit(b, PX, PY, x0, y0, x1, y1) {
 function typeOf(I, k0, sx, sy, h, main) {
   const big = Math.max(sx, sy), small = Math.min(sx, sy), g = GROUPS[main];
   if (g === 'bed') return small < 26 && big < 40 ? 'nightstand' : 'bed';
-  if (g === 'storage') return h > 54 ? (k0 === 62 || k0 === 24 ? 'shelf' : big > 60 && small < 16 ? 'shelf' : 'wardrobe') : big < 28 ? 'nightstand' : big > 70 && small > 50 ? 'bed' : 'dresser';
-  if (g === 'table') return h < 22 ? (big < 26 ? 'side' : 'coffee') : big < 26 ? 'side' : k0 === 33 ? 'desk' : 'dining';
+  // a low bookcase is as tall as a dresser: when the model says bookcase or shelf, believe it
+  if (g === 'storage') return h <= 54 && (k0 === 62 || k0 === 24) && big >= 22 ? 'shelf' : h > 54 ? (k0 === 62 || k0 === 24 ? 'shelf' : big > 60 && small < 16 ? 'shelf' : 'wardrobe') : big < 28 ? 'nightstand' : big > 70 && small > 50 ? 'bed' : 'dresser';
+  if (g === 'table') return h < 22 ? (big < 26 ? 'side' : 'coffee') : k0 === 33 ? 'desk' : big < 26 ? 'side' : 'dining';
   if (g === 'counter') return k0 === 47 ? 'sink' : k0 === 73 && big < 50 ? 'cart' : 'counter';
   if (g === 'seat') return k0 === 69 || big > 36 ? 'bench' : k0 === 110 || k0 === 97 || h < 28 ? 'stool' : 'chair';
   if (g === 'sofa') return big > 50 ? 'couch' : 'armchair';
@@ -157,6 +170,38 @@ function typeOf(I, k0, sx, sy, h, main) {
   if (g === 'plant') return 'plant'; if (g === 'lamp') return 'lamp'; if (g === 'small') return big > 30 ? 'other' : 'bin';
   if (g === 'clutter') return null;
   return CATALOG[I.type] ? I.type : 'other';
+}
+// A very messy floor hides itself: the piles run into each other and only the nearest front shows where they meet the
+// floor. So every spot labelled as a loose thing that rests on the floor (nothing but loose things between it and
+// floor or the foot of the picture, so not a cushion on a couch) is also put straight down onto the plan, as something
+// a few inches high.
+function lying(frames, camH, PX, PY, W, L, full, pieces) {
+  const nx = Math.ceil(W / 6), ny = Math.ceil(L / 6), seen = new Float32Array(nx * ny), floor = new Float32Array(nx * ny), kinds = new Array(nx * ny);
+  for (const fr of frames) {
+    const g = fr.g; if (!g || fr.noisy) continue; const { gw, gh, cls } = g, hit = new Set(), clear = new Set();
+    for (let x = 0; x < gw; x++) {
+      let rests = true;
+      for (let y = gh - 1; y >= 0; y--) {
+        const k = cls[y * gw + x], isFloor = k === 3 || k === 28, I = OBJ[k], loose = I?.group === 'clutter';
+        if (isFloor) rests = true; else if (!loose) rests = false;
+        if (!rests || (y & 1) || (!isFloor && !loose)) continue;
+        const l = look(fr.pose, 0, (x + .5) * fr.W / gw, (y + .5) * fr.H / gh, fr.W, fr.H); if (!(l.el < -.2)) continue;
+        const d = (1 - (loose ? 3 / camH : 0)) / Math.tan(-l.el); if (d > 4) continue;
+        const wx = fr.pos[0] + d * Math.sin(l.az), wy = fr.pos[1] + d * Math.cos(l.az), px = PX(wx, wy), py = PY(wx, wy); if (px < 0 || py < 0 || px >= W || py >= L) continue;
+        const i = Math.floor(py / 6) * nx + Math.floor(px / 6); (loose ? hit : clear).add(i); if (loose) kinds[i] = I.type;
+      }
+    }
+    for (const i of hit) seen[i]++; for (const i of clear) floor[i]++;
+  }
+  const inPiece = i => { const x = (i % nx) * 6 + 3, y = Math.floor(i / nx) * 6 + 3; return pieces.some(r => x > r.x0 - 3 && x < r.x1 + 3 && y > r.y0 - 3 && y < r.y1 + 3); };
+  const on = i => seen[i] >= (full ? 3 : 2) && seen[i] > floor[i] * .7 && !inPiece(i), tile = i => Math.floor((i % nx) / 8) + ',' + Math.floor(Math.floor(i / nx) / 8), done = new Uint8Array(nx * ny), out = [];
+  for (let i = 0; i < nx * ny; i++) {
+    if (done[i] || !on(i)) continue; const q = [i]; done[i] = 1;
+    for (let h = 0; h < q.length; h++) { const j = q[h], x = j % nx; for (const t of [x > 0 ? j - 1 : -1, x < nx - 1 ? j + 1 : -1, j - nx, j + nx]) if (t >= 0 && t < nx * ny && !done[t] && on(t) && tile(t) === tile(i)) { done[t] = 1; q.push(t); } }
+    if (q.length < 2) continue; const xs = q.map(j => (j % nx) * 6), ys = q.map(j => Math.floor(j / nx) * 6), count = new Map(); for (const j of q) count.set(kinds[j], (count.get(kinds[j]) || 0) + 1);
+    out.push({ kind: [...count].sort((a, b) => b[1] - a[1])[0][0], x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs) + 6, y1: Math.max(...ys) + 6, area: q.length * 36, h: 4 });
+  }
+  return out;
 }
 // Clutter patches close together are one patch.
 function merge(a) {

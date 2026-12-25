@@ -2,6 +2,7 @@ import { CATALOG, make, cat, uid } from './catalog.js';
 import { CLUTTER_NAME } from './classes.js';
 import { kindFor, kindOf, searchKinds, browse, groups, axesOf, buildId, variant, kindCount, namedCount, ensure as growKinds } from './furniture.js';
 import { ROOM, ROOM_TYPES, guessRoom, findRooms } from './rooms.js';
+import { outdoorKind } from './place.js';
 import { advice, stylesFor, STYLES, feetInches } from './decor.js';
 import { layouts, moreLayouts, metrics, settle, keepIn, cost, rect } from './engine.js';
 import { parse, chips, tips } from './prompt.js';
@@ -478,6 +479,7 @@ function hint() {
   else if (full && sc.st.sd > .033 && performance.now() - sc.fullAt < 9000) s = 'Almost done. Tilt up until you see the ceiling.'; // a ceiling or door top pins down the scale
   else if (full) s = 'Whole room seen. Turn the camera off.';
   else if (sc.speed > 38) s = 'Slow down a little.';
+  else if (sc.st.ask) s = sc.st.ask;
   else if (sc.st.dark > 1 && sc.pose?.fwd[2] > -.55) s = 'Tilt the phone further down until some floor shows.';
   else if (sc.st.dark > 1 && sc.st.close) s = 'Too close to see the floor. Step back from the wall a little.';
   else if ((sc.st.dark > 1 && sc.pose?.fwd[2] > -.2) || sc.pose?.fwd[2] > .05) s = 'Tilt down so some floor shows.';
@@ -517,19 +519,21 @@ async function cameraOff() {
     if (a.more) return moreViews(got.ask);
     waiting('One moment…'); got = await work(me, a.skip ? { type: 'skip', req: got.ask } : { type: 'reply', req: got.ask, value: a.value }); if (!got.f) got = me.good;
   }
-  if (sc !== me) return; const { f, part, out, targets, openings, lens, sure, unc, frames = 0, floor = 0 } = got;
+  if (sc !== me) return; const { f, part, out, targets, openings, lens, sure, unc, place, frames = 0, floor = 0 } = got;
   log(`camera off: ${frames} views measured, ${floor} showed floor, ${Math.round(part * 100)}% of the turn` + (f ? `, room ${f.W} x ${f.L} in${f.cuts.length ? `, ${f.cuts.length} cut-out` : ''}, ${out.items.length} pieces, ${out.clutter?.length || 0} clutter patches` : ', no room') + (eye?.ms ? `, ${Math.round(eye.ms)} ms a picture` : ''));
   if (!f || part < .2) { closeScan(); tab = 'room'; res = null;
-    notice = frames < 3 ? `The scanner only measured ${frames} view${frames === 1 ? '' : 's'}${eye?.mode === 'full' ? '. This phone may be too slow for Full detail, so switch to Light under Scanner details' : ', so it never got going. Hold still for a second at the start, then turn slowly'}.` : floor < 3 ? 'The scanner rarely saw the floor, which it measures from. Hold the phone at chest height, tilt it down a little, and turn on more lights.' : 'That was too short to measure the room. Turn the camera on again and turn around slowly, all the way round, with some floor in view.';
+    notice = place?.questions[0]?.id === 'light' ? place.questions[0].text : frames < 3 ? `The scanner only measured ${frames} view${frames === 1 ? '' : 's'}${eye?.mode === 'full' ? '. This phone may be too slow for Full detail, so switch to Light under Scanner details' : ', so it never got going. Hold still for a second at the start, then turn slowly'}.` : floor < 3 ? 'The scanner rarely saw the floor, which it measures from. Hold the phone at chest height, tilt it down a little, and turn on more lights.' : 'That was too short to measure the room. Turn the camera on again and turn around slowly, all the way round, with some floor in view.';
     return render(); }
   if (sure) db.lens = db.lens ? db.lens * .6 + lens * .4 : lens; if (f.sd < .06) db.phone = { h: f.camH, sd: Math.max(.035, Math.hypot(f.sd, .03)) }; // remembered, so the next scan starts better informed
-  const r = newRoom({ W: f.W, L: f.L, cuts: f.cuts, poly: f.poly || null, ...openings, small: out.small, clutter: out.clutter || [], items: [], scan: { W: f.W, L: f.L, h: f.camH } }); if (out.items.length) r.items = await settle(r, out.items); r.kind = roomKind(r.items); r.name = nameRoom(r.items, r.kind); const off = unc ? Math.ceil(2 * Math.max(unc.W, unc.L) * 100) : 0; r.check = f.guessed || (floor < frames * .3 ? 1 : 0) || (off > 12 ? 1 : 0);
+  const r = newRoom({ W: f.W, L: f.L, cuts: f.cuts, poly: f.poly || null, ...openings, small: out.small, clutter: out.clutter || [], items: [], scan: { W: f.W, L: f.L, h: f.camH }, ...(place?.outdoor ? { outdoor: true, edges: place.edges } : {}) }); if (out.items.length) r.items = await settle(r, out.items); r.kind = roomKind(r.items); r.name = nameRoom(r.items, r.kind); const off = unc ? Math.ceil(2 * Math.max(unc.W, unc.L) * 100) : 0; r.check = f.guessed || (floor < frames * .3 ? 1 : 0) || (off > 12 ? 1 : 0);
+  if (place?.outdoor) { r.kind = outdoorKind(place, r.W, r.L); r.name = nameRoom(r.items, r.kind); }
   db.rooms.push(r); db.cur = r.id; save(); closeScan(); tab = 'room'; res = null; ask = askErr = '';
   if (r.check) notice = f.guessed ? `${f.guessed > 1 ? `${f.guessed} walls were` : 'One wall was'} hidden behind furniture or never in view, so the size is a best guess. Check it under Correct something, or scan again tilting the phone down so the floor along every wall shows.` : 'The scan was shaky or saw little floor, so the size may be off by more than usual. Check one wall with a tape measure under Correct something; the app learns from it.';
   else if (r.poly) notice = `The room is not a rectangle, so the plan follows its outline: ${r.poly.length} walls.`;
   else if (r.cuts.length) notice = 'The room is not a plain rectangle, so a corner has been cut out of the plan. If it is wrong, tap the cut-out to change or delete it.';
   if (!r.check && f.taped) notice ||= 'The sizes you measured with a tape are used as they are.';
   else if (!r.check && off > 2) notice ||= `Sizes from the camera are usually within ${off}% here. Measure with a tape if you need them exact.`;
+  if (place?.questions.length && !f.taped) notice = [notice, ...place.questions.slice(0, 2).map(q => q.text)].filter(Boolean).join(' ');
   notice ||= part < .85 ? `Only about ${Math.round(part * 100)}% of the room was seen, so the rest is a guess. A full turn gives a better plan.` : !r.items.length ? 'The room was measured, but no furniture was recognized. More light usually helps.' : '';
   if (r.items.some(i => !i.locked)) go(autoPlan(r)); else { render(); scrollTo(0, 0); }
   nameScan(r, targets, me.shots);

@@ -3,6 +3,8 @@
 import { person, segOf, random, _int, setTilt } from './bench2.mjs';
 // Usage: node tests/fuzz.mjs <rooms> <seed> [v]   env: FILTER=small|normal|big, HEIGHT=1 (user typed height), JSON=1, ONLY=3,5, DBGF=1
 const A = await import('../js/scan.js'), C = await import('../js/path.js'), E = await import('../js/engine.js'), Rm = await import('../js/rooms.js'), K = await import('../js/furniture.js'), Ca = await import('../js/catalog.js'), D = await import('../js/decor.js'), Pr = await import('../js/prompt.js');
+// 'Yard' was added after these random rooms were first drawn: leaving it out keeps every seed's rooms as they were
+const INDOOR = Rm.ROOM_TYPES.filter(r => r.id !== 'yard');
 const N = +(process.argv[2] || 20), S0 = +(process.argv[3] || 1), V = process.argv[4];
 const SIZE = { sleep: [110, 190], kids: [100, 170], living: [140, 280], kitchen: [90, 220], dining: [110, 200], bath: [60, 130], utility: [60, 140], entry: [48, 140], storage: [36, 120], work: [96, 260], hobby: [100, 220], fitness: [120, 400], play: [130, 300], outdoor: [100, 260], hospitality: [150, 420], health: [110, 200], retail: [180, 500], education: [200, 420], worship: [250, 600], public: [250, 600], industrial: [250, 600], arts: [200, 400] };
 const pc = (a, f) => a.length ? [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * f))] : NaN;
@@ -50,7 +52,7 @@ const SH = [], SC = [], rows = [], fails = [], E2 = [], IOU = [], times = [], gr
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',').map(Number) : null;
 for (let n = 0; n < N; n++) {
   if (ONLY && !ONLY.includes(n)) continue;
-  const seed = S0 * 1000 + n, rnd = random(seed), type = Rm.ROOM_TYPES[Math.floor(rnd() * Rm.ROOM_TYPES.length)], R = genRoom(rnd, type), mode = ['still', 'walk', 'drift'][Math.floor(rnd() * 3)];
+  const seed = S0 * 1000 + n, rnd = random(seed), type = INDOOR[Math.floor(rnd() * INDOOR.length)], R = genRoom(rnd, type), mode = ['still', 'walk', 'drift'][Math.floor(rnd() * 3)];
   const tag = `${n} ${type.name} ${R.W}x${R.L} h${R.H} ${R.cuts.length ? 'cuts' + R.cuts.length : 'rect'} items ${R.items.length} ${mode}`;
   try {
     const P = person(R, mode, seed); { let bad = 0, all = 0; for (let t = 0; t < P.T; t += .5) { all++; const [x, y] = P.at(t).o; if (x < 2 || y < 2 || x > R.W - 2 || y > R.L - 2 || R.cuts.some(c => x > c.x0 && x < c.x1 && y > c.y0 && y < c.y1) || R.items.some(i => { const r = E.rect(i); return x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1; })) bad++; } if (bad > all * .1) { skipped++; continue; } }

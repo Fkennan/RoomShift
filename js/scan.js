@@ -6,11 +6,12 @@ import { Things } from './objects.js';
 import { outline, outsideRects } from './outline.js';
 import { rect } from './engine.js';
 import { next, believable } from './coach.js';
+import { Place } from './place.js';
 // Nobody walks faster than this while filming a room (phone heights per second), and the app looks about ten times a second.
 const PACE = 1.1, TICK = .1;
 const turn = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.fwd.reduce((s, v, i) => s + v * b.fwd[i], 0)))) * 57.3;
 export class Scan {
-  constructor({ height, lens } = {}) { this.path = new Path(lens); this.fit = new RoomFit(height); this.things = new Things(); this.rec = null; this.pend = []; this.walking = true; this.dark = 0; this.at = 0; this.limit = 160; this.round = 0; this.loops = []; this.tried = new Set(); this.fit.loops = this.loops; this.asked = []; this.result = null; }
+  constructor({ height, lens } = {}) { this.path = new Path(lens); this.fit = new RoomFit(height); this.things = new Things(); this.rec = null; this.pend = []; this.walking = true; this.dark = 0; this.at = 0; this.limit = 160; this.round = 0; this.loops = []; this.tried = new Set(); this.fit.loops = this.loops; this.asked = []; this.result = null; this.place = new Place(); }
   see(gray, w, h, pose) { this.gray = [gray, w, h]; this.pose = pose; this.at++; const k = this.path.key; if (!k) return; this.rec = this.path.step(gray, w, h, pose); if (this.rec) this.rec.at = this.at;
     if (turn(pose, k.pose) > 7 || this.path.alive < .6) { const rec = this.rec, n = this.path.begin(gray, w, h, pose); n.before = rec; n.relay = true; n.at = this.at; this.rec = { key: n, pose, pts: [], at: this.at }; } } // fresh points between measurements
   // Worth labelling now? When the view has turned or the phone has moved since the last labelled view. Holding still
@@ -21,17 +22,17 @@ export class Scan {
     return this.at - k.at > 25 && turn(this.pose, k.pose) > 3; // a slow drift still adds a view now and then
   }
   take() {
-    if (!this.due) return null; const rec = this.rec, key = this.path.begin(...this.gray, this.pose); key.before = rec; key.walking = this.walking; key.at = this.at; key.img = Uint8Array.from(this.gray[0]); key.round = this.round;
+    if (!this.due) return null; this.place.light(this.gray[0]); const rec = this.rec, key = this.path.begin(...this.gray, this.pose); key.before = rec; key.walking = this.walking; key.at = this.at; key.img = Uint8Array.from(this.gray[0]); key.round = this.round;
     this.rec = { key, pose: this.pose, pts: [], at: this.at }; this.main = key; this.renew = false; this.pend.push(key); return { kind: 'measure', key, pose: this.pose };
   }
   drop(job) { if (job?.kind === 'measure') { this.pend = this.pend.filter(k => k !== job.key); this.renew = true; job.key.lost = true; } }
   measured(job, grid, W, H) {
     const { key } = job; this.pend = this.pend.filter(k => k !== key); const mv = Scan.since(key.before, this.path.lens);
-    const fr = this.fit.add(grid, key.pose, W, H, mv, key.walking), up = Path.borrow(key), have = fr.meas; key.fr = fr; fr.key = key; this.dark = fr.ok ? 0 : this.dark + 1;
+    const fr = this.fit.add(this.place.see(grid), key.pose, W, H, mv, key.walking), up = Path.borrow(key), have = fr.meas; key.fr = fr; fr.key = key; this.dark = fr.ok ? 0 : this.dark + 1;
     if (up && have < fr.raw.length * .5) { // little measured in view: carry distances over from the view before, then fill the gaps
       const { gw, gh } = fr, inv = fr.raw.slice(); for (let i = 0; i < inv.length; i++) if (!inv[i]) inv[i] = up((i % gw + .5) / gw, (Math.floor(i / gw) + .5) / gh) || 0; fr.inv = fill(inv, gw, gh); key.rough = true;
     }
-    key.depth = this.fit.depthOf(fr) || up; this.settle(fr);
+    key.depth = this.fit.depthOf(fr) || up; this.place.adapt(this.fit); this.settle(fr);
     // Nothing is measured or shown while scanning: the room, its size, its shape and the furniture are all worked out
     // once, after the camera stops. Only a rough, hidden guess of where the walls are is kept up now and then, because
     // following the phone's movement goes much better when it knows roughly how far away the walls are.
@@ -96,7 +97,7 @@ export class Scan {
       if (f2 && this.fit.misfit(f2) < a * .97) f = f2; else { F.forEach((r, i) => [r.pos, r.move, r.s] = keep[i]); this.fit.fit = f; break; }
     } this.close();
     if (this.loops.length) { const keep = F.map(r => [r.pos, r.move, r.s]), a = this.fit.misfit(f), f2 = this.fit.solve(true); if (f2 && this.fit.misfit(f2) < a * 1.04) f = f2; else { F.forEach((r, i) => [r.pos, r.move, r.s] = keep[i]); this.fit.loops = []; this.fit.fit = f; } this.fit.loops = this.loops; }
-    this.things.build(this.fit, true); this.unblock(f); this.sizes();
+    this.things.outdoor = this.place.info.outdoor; this.things.build(this.fit, true); this.unblock(f); this.sizes();
     const s = this.fit.scale(f); if (Math.abs(s.h - f.camH) > .2) { f = this.fit.solve(false) || f; this.unblock(f); } this.things.build(this.fit, true);
     // the room's true outline, whatever its shape
     const o = outline(this.fit, this.things);

@@ -401,7 +401,7 @@ export class RoomFit {
     for (const fr of this.frames) { for (const m of fr.wall) { const [b] = at(fr, m); if (b) b.all += 2; } for (const m of fr.marks) { const [b, h] = at(fr, m); if (!b) continue; b.all++; if (m.l === L.door) { b.door++; b.lo = Math.min(b.lo, h); b.hi = Math.max(b.hi, h); } else b.window++; } }
     const out = { doors: [], windows: [] };
     H.forEach((bins, wall) => {
-      for (const [kind, min, max, need] of [['door', 21, 76, .4], ['window', 18, 144, .3]]) {
+      for (const [kind, min, max, need] of [['door', 21, 76, .35], ['window', 18, 144, .3]]) {
         const on = bins.map((b, i) => { let v = 0, a = 0; for (let j = i - 1; j <= i + 1; j++) if (bins[j]) { v += bins[j][kind]; a += bins[j].all; } return a > 6 && v / a > need; });
         for (let i = 0; i < on.length; i++) if (on[i]) { let j = i; while (j < on.length && (on[j] || on[j + 1])) j++; const w = (j - i) * N, seg = bins.slice(i, j); const tall = kind !== 'door' || (Math.min(...seg.map(b => b.lo)) < .6 && Math.max(...seg.map(b => b.hi)) > 1.15);
           if (w >= min && w <= max && tall) { const width = kind === 'door' && w < 44 ? Math.max(28, Math.min(36, w)) : w, L2 = len(wall); out[kind + 's'].push({ wall, width: Math.min(width, L2), pos: Math.max(width / 2, Math.min(L2 - width / 2, (i * N + j * N) / 2)), n: seg.reduce((s, b) => s + b[kind], 0) }); } i = j; }
@@ -417,7 +417,7 @@ RoomFit.prototype.polyOpenings = function (f) {
   const at = (fr, m) => { const t = this.reach(f, fr.pos, m.az), e = E[this.edge]; if (!e) return [null, 0]; const along = (this.at[0] - e.a[0]) * e.ux + (this.at[1] - e.a[1]) * e.uy; return [e.bins[Math.max(0, Math.min(e.bins.length - 1, Math.floor(along / N)))], 1 + t * Math.tan(m.el)]; };
   for (const fr of this.frames) { for (const m of fr.wall) { const [b] = at(fr, m); if (b) b.all += 2; } for (const m of fr.marks) { const [b, h] = at(fr, m); if (!b) continue; b.all++; if (m.l === L.door) { b.door++; b.lo = Math.min(b.lo, h); b.hi = Math.max(b.hi, h); } else b.window++; } }
   const out = { doors: [], windows: [] };
-  for (const e of E) for (const [kind, min, max, need] of [['door', 21, 76, .4], ['window', 18, 144, .3]]) {
+  for (const e of E) for (const [kind, min, max, need] of [['door', 21, 76, .35], ['window', 18, 144, .3]]) {
     const B = e.bins, on = B.map((b, i) => { let v = 0, a = 0; for (let j = i - 1; j <= i + 1; j++) if (B[j]) { v += B[j][kind]; a += B[j].all; } return a > 6 && v / a > need; });
     for (let i = 0; i < on.length; i++) if (on[i]) { let j = i; while (j < on.length && (on[j] || on[j + 1])) j++; const w = (j - i) * N, seg = B.slice(i, j), tall = kind !== 'door' || (Math.min(...seg.map(b => b.lo)) < .6 && Math.max(...seg.map(b => b.hi)) > 1.15);
       if (w >= min && w <= max && tall) { const width = Math.min(e.len, kind === 'door' && w < 44 ? Math.max(28, Math.min(36, w)) : w), c = Math.max(width / 2, Math.min(e.len - width / 2, (i + j) * N / 2)), x = e.a[0] + e.ux * c, y = e.a[1] + e.uy * c;

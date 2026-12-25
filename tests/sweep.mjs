@@ -5,7 +5,7 @@ import { person, segOf, random, _int, setTilt } from './bench2.mjs';
 import { genRoom } from './gen.mjs';
 import { score } from './score.mjs';
 const A = await import('../js/scan.js'), C = await import('../js/path.js'), E = await import('../js/engine.js'), Rm = await import('../js/rooms.js'), D = await import('../js/decor.js'), Pr = await import('../js/prompt.js'), Ca = await import('../js/catalog.js');
-const [N, me, of] = process.argv.slice(2, 5).map(Number), OUT = process.argv[5], T = Rm.ROOM_TYPES;
+const [N, me, of] = process.argv.slice(2, 5).map(Number), OUT = process.argv[5], T = Rm.ROOM_TYPES.filter(r => r.id !== 'yard');
 const have = new Set(fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).i) : []);
 const GOALS = ['more open space', 'more counter space', 'better flow', 'more storage', 'a better place to work', 'room for guests'];
 const r1 = (v, k = 10) => Math.round(v * k) / k, inCut = (R, x, y) => R.cuts.some(c => x > c.x0 && x < c.x1 && y > c.y0 && y < c.y1);
