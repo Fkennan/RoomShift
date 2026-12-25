@@ -242,6 +242,7 @@ Office and guest room|work|desk couch|work sleep|40
 Gym and office|fitness|desk treadmill|work open|50
 Living and dining room|living|couch dining|social flow|20
 Kitchen and dining room|kitchen|stove dining|counter social flow|35
+Yard|outdoor|other|social open|5
 `;
 export const ROOM_TYPES = RAW.trim().split('\n').map(l => { const [name, group, has, aims, lm] = l.split('|'); return { id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, group, has: has ? has.split(' ') : [], aims: aims.split(' '), lm: +lm }; });
 export const ROOM = Object.fromEntries(ROOM_TYPES.map(r => [r.id, r]));

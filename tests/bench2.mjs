@@ -16,14 +16,14 @@ function scene(R){const S=[];R.items.forEach((it,n)=>{const r=rect(it),o=OPEN[it
  S.push([r.x0,r.y0,top-3,r.x1,r.y1,top,0,n]);for(const[x,y]of[[r.x0,r.y0],[r.x1-2,r.y0],[r.x0,r.y1-2],[r.x1-2,r.y1-2]])S.push([x,y,0,x+2,y+2,top-3,0,n]);
  if(o===2){const b=[[r.x0,r.y0,r.x1,r.y0+2],[r.x1-2,r.y0,r.x1,r.y1],[r.x0,r.y1-2,r.x1,r.y1],[r.x0,r.y0,r.x0+2,r.y1]][it.r];S.push([b[0],b[1],top,b[2],b[3],it.h,0,n])}});
  (R.clutter||[]).forEach((c,i)=>{S.push([c[0],c[1],0,c[2],c[3],c[4],0,1000+i]);for(const e of c[5]||[])S.push([e[0],e[1],0,e[2],e[3],e[4],0,1000+i])});return S.concat((R.cuts||[]).map(c=>[c.x0,c.y0,0,c.x1,c.y1,R.H,1,-1]))}
-function cast(R,S,o,dx,dy,dz){let t=1e9,l=0,id=0;for(let n=0;n<S.length;n++){const b=S[n];let a=0,e=1e9;for(let k=0;k<3;k++){const d=k===0?dx:k===1?dy:dz,i=1/(d||1e-9);let p=(b[k]-o[k])*i,q=(b[k+3]-o[k])*i;if(p>q){const z=p;p=q;q=z}if(p>a)a=p;if(q<e)e=q}if(a<e&&a>1&&a<t){t=a;l=b[6]?1:0;id=b[6]?3:10+b[7]}}
+function cast(R,S,o,dx,dy,dz){if(R.cast)return R.cast(R,S,o,dx,dy,dz);let t=1e9,l=0,id=0;for(let n=0;n<S.length;n++){const b=S[n];let a=0,e=1e9;for(let k=0;k<3;k++){const d=k===0?dx:k===1?dy:dz,i=1/(d||1e-9);let p=(b[k]-o[k])*i,q=(b[k+3]-o[k])*i;if(p>q){const z=p;p=q;q=z}if(p>a)a=p;if(q<e)e=q}if(a<e&&a>1&&a<t){t=a;l=b[6]?1:0;id=b[6]?3:10+b[7]}}
  if(dz<0){const a=-o[2]/dz;if(a<t){t=a;l=2;id=1}}else{const a=(R.H-o[2])/dz;if(a<t){t=a;l=3;id=2}}
  const w=[dy<0?-o[1]/dy:1e9,dx>0?(R.W-o[0])/dx:1e9,dy>0?(R.L-o[1])/dy:1e9,dx<0?-o[0]/dx:1e9];let k=0;for(let i=1;i<4;i++)if(w[i]<w[k])k=i;if(w[k]<t){t=w[k];l=1;id=3+k;const z=o[2]+t*dz,u=k%2?o[1]+t*dy:o[0]+t*dx;for(const D of R.doors)if(D.wall===k&&Math.abs(u-D.pos)<D.width/2&&z<80){l=5;id=50}for(const D of R.windows)if(D.wall===k&&Math.abs(u-D.pos)<D.width/2&&z>36&&z<78){l=4;id=51}}
  return[l,t,id]}
 const h3=(x,y,z)=>{let h=Math.imul(x|0,374761393)+Math.imul(y|0,668265263)+Math.imul(z|0,1274126177)|0;h=Math.imul(h^h>>>13,1274126177);return((h^h>>>16)>>>0)/4294967296};
 const sm=(a,b,c,s)=>{a/=s;b/=s;c/=s;const x=Math.floor(a),y=Math.floor(b),z=Math.floor(c),u=a-x,v=b-y,w=c-z;let r=0;for(let i=0;i<8;i++)r+=h3(x+(i&1),y+(i>>1&1),z+(i>>2))*((i&1)?u:1-u)*((i>>1&1)?v:1-v)*((i>>2)?w:1-w);return r};
 const BASE={1:120,2:225,3:196,4:188,5:200,6:192,50:150,51:240};
-function shade(R,id,x,y,z,fp=0){let v=BASE[id]??60+h3(id,3,7)*130;const dm=q=>1/(1+(2.2*fp/q)**4);if(id===1){v+=((h3(Math.floor(x/5),Math.floor((y+h3(Math.floor(x/5),1,1)*40)/40),9)-.5)*46+(Math.abs(x/5-Math.round(x/5))<.06?-26:0))*dm(5)+(sm(x,y/4,0,2.5)-.5)*22*dm(2.5)}// planks
+function shade(R,id,x,y,z,fp=0){if(R.shade){const q=R.shade(id,x,y,z,fp);if(q!==undefined)return q}let v=BASE[id]??60+h3(id,3,7)*130;const dm=q=>1/(1+(2.2*fp/q)**4);if(id===1){v+=((h3(Math.floor(x/5),Math.floor((y+h3(Math.floor(x/5),1,1)*40)/40),9)-.5)*46+(Math.abs(x/5-Math.round(x/5))<.06?-26:0))*dm(5)+(sm(x,y/4,0,2.5)-.5)*22*dm(2.5)}// planks
  else if(id>=3&&id<=6){v+=(sm(x,y,z,14)-.5)*7;const u=id%2?x:y;const c=Math.floor(u/34),q=h3(c,id,5);const a=u-c*34;if(q>.55&&a>6&&a<28&&z>50&&z<74)v=70+sm(x,y,z,4)*130;if(z<4)v=245}
  else if(id>=10&&id<50)v+=(sm(x,y,z,5)-.5)*26*dm(5);else if(id===51)v-=(Math.floor((x+y)/12)%2)*30;else if(id===50)v+=((Math.floor(z/26)%2)*14);return v}
 let TILT=null;export const setTilt=f=>{TILT=f};
@@ -32,10 +32,13 @@ export function person(R,mode,seed){const rnd=random(seed*131+7),T=mode==='still
  const free=(x,y)=>x>14&&y>14&&x<R.W-14&&y<R.L-14&&!S.some(b=>x>b[0]-(b[6]?16:9)&&x<b[3]+(b[6]?16:9)&&y>b[1]-(b[6]?16:9)&&y<b[4]+(b[6]?16:9));
  const cf=(x,y,t)=>{const h=h0+dir*(2*Math.PI*1.06*Math.min(t,T-4)/(T-4))+.06*Math.sin(t*1.1);x+=arm*Math.sin(h);y-=arm*Math.cos(h);return x>8&&y>8&&x<R.W-8&&y<R.L-8&&!S.some(b=>x>b[0]-4&&x<b[3]+4&&y>b[1]-4&&y<b[4]+4&&b[5]>35)};
  const body=t=>{const a=ph+2*Math.PI*t/T*1.15;let x=R.s.x+rx*Math.cos(a),y=R.s.y+ry*Math.sin(a);for(let k=0;k<40&&!(free(x,y)&&cf(x,y,t));k++){x+=(R.s.x-x)*.12;y+=(R.s.y-y)*.12}return[x,y]};
- const at=t=>{const up=t>T-4?Math.min(1,(t-T+4)/1.5):0,h=h0+dir*(2*Math.PI*1.06*Math.min(t,T-4)/(T-4))+.06*Math.sin(t*1.1),p=-.27+.08*Math.sin(t*.7)+up*.62+(TILT?TILT(t):0),r=.03*Math.sin(t*.9),[bx,by]=body(t);const step=walk>.3?1:0;return{o:[bx+arm*Math.sin(h),by-arm*Math.cos(h),camH+step*.9*Math.sin(t*11)+.5*Math.sin(t*.8)],h,p,r}};
+ const base=t=>{const up=t>T-4?Math.min(1,(t-T+4)/1.5):0,h=h0+dir*(2*Math.PI*1.06*Math.min(t,T-4)/(T-4))+.06*Math.sin(t*1.1),p=-.27+.08*Math.sin(t*.7)+up*.62+(TILT?TILT(t):0),r=.03*Math.sin(t*.9),[bx,by]=body(t);const step=walk>.3?1:0;return{o:[bx+arm*Math.sin(h),by-arm*Math.cos(h),camH+step*.9*Math.sin(t*11)+.5*Math.sin(t*.8)],h,p,r}};
+ // obeying a request: go() replaces what the person does from now on (guided.mjs); without it nothing changes
+ let plan=null,len=T;const at=t=>plan?plan(t):base(t);
  const toRoom=(P,d)=>[d[0],-d[1],d[2]];
- return{T,camH,f,h0,R,at,
- sensed(t){const a=at(t);dA=.9*dA+(rnd()-.5)*.0016;dP=.97*dP+(rnd()-.5)*.0014;return poseOf(a.h+yawDrift*t/T+dA,a.p+dP,a.r+dP*.5)},
+ return{T,camH,f,h0,R,at,free,
+ go(fn,T2){plan=fn;len=T2;this.T=T2},
+ sensed(t){const a=at(t);dA=.9*dA+(rnd()-.5)*.0016;dP=.97*dP+(rnd()-.5)*.0014;return poseOf(a.h+yawDrift*(plan?1:t/len)+dA,a.p+dP,a.r+dP*.5)},
  gray(t,w,h){const a=at(t),P=poseOf(a.h,a.p,a.r),g=new Uint8ClampedArray(w*h),F=f*Math.max(w,h);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const u=(x+.5-w/2)/F,v=(h/2-y-.5)/F,d0=P.fwd[0]+u*P.right[0]+v*P.up[0],d1=P.fwd[1]+u*P.right[1]+v*P.up[1],d2=P.fwd[2]+u*P.right[2]+v*P.up[2],[,k,id]=cast(R,S,a.o,d0,-d1,d2);g[y*w+x]=shade(R,id,a.o[0]+k*d0,a.o[1]-k*d1,a.o[2]+k*d2,k/F)+(rnd()+rnd()-1)*5}return g},
  grid(t){const a=at(t),P=poseOf(a.h,a.p,a.r),gw=36,gh=48,W=960,H=1280,F=f*H,lb=new Uint8Array(gw*gh),dis=new Float32Array(gw*gh),bad=rnd()<.15,e=(rnd()+rnd()+rnd()-1.5)*.16+(bad?(rnd()<.5?-.35:.35):0),A=20+rnd()*20,B=rnd()*3,q=rnd()*6;
   for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const u=((x+.5)/gw*W-W/2)/F,v=(H/2-(y+.5)/gh*H)/F,d=[0,1,2].map(i=>P.fwd[i]+u*P.right[i]+v*P.up[i]);let[l,k]=cast(R,S,a.o,d[0],-d[1],d[2]);let inv=camH/k;if(l!==2)inv*=1-e;inv*=1+.03*Math.sin(x/5+q)+.02*(rnd()-.5);dis[y*gw+x]=A*inv+B;if(rnd()<.04)l=rnd()<.5?1:0;lb[y*gw+x]=l}return{gw,gh,lab:lb,dis}},
@@ -49,7 +52,7 @@ export function segOf(P,R,rnd){const S=scene(R),conf=R.items.map(it=>pick(ADE[it
  if(MESSY){const r2=random(R.W*3+R.L);for(let i=0;i<clo.length;i++)clo[i]=CL[Math.floor(r2()*CL.length)]}
  return(t,gw,gh)=>{const a=P.at(t),Q=poseOf(a.h,a.p,a.r),W=960,H=1280,F=P.f*H,n=gw*gh,cls=new Uint8Array(n),fm=new Float32Array(n),cm=new Float32Array(n),dy0=(rnd()-.5)*.5,swap=R.items.map(()=>rnd()<.2),shadow=rnd()<.25?[Math.floor(rnd()*gw),Math.floor(rnd()*gw*.4)+3,1+Math.floor(rnd()*2)]:null;
   const ray=(x,y)=>{const u=(x/gw*W-W/2)/F,v=(H/2-y/gh*H)/F,d=[0,1,2].map(i=>Q.fwd[i]+u*Q.right[i]+v*Q.up[i]);const[l,k,id]=cast(R,S,a.o,d[0],-d[1],d[2]);return[l,id,a.o[2]+k*d[2]]};
-  const lab=(l,id,z)=>{if(l===2)return 3;if(l===3)return 5;if(l===4)return 8;if(l===5)return 14;if(l===1)return 0;const n=id-10;if(n>=1000){if(MESSY&&rnd()<.2)return OB[Math.floor(rnd()*OB.length)];return clo[n-1000]}const it=R.items[n];if(!it)return 0;if(it.type==='tv'&&z<it.h*.5)return 10;if(it.type==='sink'&&z<it.h-5)return 10;let c=conf[n];if(MESSY&&(it.type==='bed'||it.type==='couch'||it.type==='armchair')&&rnd()<.2)return rnd()<.5?131:39;if(swap[n]&&Array.isArray(ADE[it.type]))c=ADE[it.type][1];return c};
+  const lab=(l,id,z)=>{if(R.ade){const q=R.ade(l,id,z,rnd);if(q!==undefined)return q}if(l===2)return 3;if(l===3)return 5;if(l===4)return 8;if(l===5)return 14;if(l===1)return 0;const n=id-10;if(n>=1000){if(MESSY&&rnd()<.2)return OB[Math.floor(rnd()*OB.length)];return clo[n-1000]}const it=R.items[n];if(!it)return 0;if(it.type==='tv'&&z<it.h*.5)return 10;if(it.type==='sink'&&z<it.h-5)return 10;let c=conf[n];if(MESSY&&(it.type==='bed'||it.type==='couch'||it.type==='armchair')&&rnd()<.2)return rnd()<.5?131:39;if(swap[n]&&Array.isArray(ADE[it.type]))c=ADE[it.type][1];return c};
   for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const i=y*gw+x,jx=x+.5+(rnd()-.5)*.5,jy=y+.5+dy0+(rnd()-.5)*.5;const[l,id,z]=ray(jx,jy);let c=lab(l,id,z);
    let pf=0,pc=0;for(const o of[-.35,0,.35]){const[l2]=ray(x+.5,y+.5+o+dy0);pf+=l2===2;pc+=l2===3}pf/=3;pc/=3;
    if(shadow&&c===3&&x>=shadow[0]&&x<shadow[0]+shadow[1]){const[l3]=ray(x+.5,y+.5-shadow[2]);if(l3===1)c=0}
@@ -64,3 +67,14 @@ export const messy={
  tshape:{W:200,L:170,H:96,cuts:[{x0:0,y0:110,x1:50,y1:170},{x0:150,y0:110,x1:200,y1:170}],doors:[{wall:2,pos:100,width:32}],windows:[{wall:0,pos:100,width:48}],items:[m('bed',100,37.5,0),m('nightstand',62,10,0),m('dresser',175,60,1),m('desk',75,150,3)],clutter:[[110,120,135,140,6]],s:{x:100,y:90}},
  kitchen2:{W:150,L:132,H:96,doors:[{wall:3,pos:100,width:32}],windows:[{wall:0,pos:110,width:36}],items:[m('fridge',16.5,15.5,0),m('counter',60,12.5,0,{w:52}),m('sink',104,12.5,0),m('stove',137,50,1),m('dining',75,95,0),m('chair',75,118,0),m('bin',140,120,1)],clutter:[[18,104,40,120,10]],s:{x:70,y:70}}};
 export const _int={scene,cast,poseOf};
+// What a person does when the app asks for something. req: { kind: 'walk' | 'loop' | 'light' | 'tilt', az (heading to face) }.
+// Starts where the last part ended. They stay in the room itself (R.main), walk at an easy pace and keep the floor in view.
+export function obey(P,req,from){const R=P.R,M=R.main||R,a0=from||P.at(P.T),x0=a0.o[0],y0=a0.o[1],h0=a0.h,az=req.kind==='walk'?req.az:req.kind==='loop'?P.h0:h0,T=req.kind==='walk'?14:10;
+ const turnTo=(a,b,u)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*u,ok=(x,y)=>x<M.W-12&&y<M.L-12&&P.free(x,y);
+ let tx=x0,ty=y0;if(req.kind==='walk'){const dx=Math.sin(az),dy=-Math.cos(az),ext=Math.abs(dx)>Math.abs(dy)?M.W:M.L,keep=Math.max(55,Math.min(110,ext*.3));
+  for(let d=4;d<600;d+=4){const x=x0+dx*d,y=y0+dy*d;if(x<keep&&dx<-.5||x>M.W-keep&&dx>.5||y<keep&&dy<-.5||y>M.L-keep&&dy>.5||x<14||y<14||x>M.W-14||y>M.L-14)break;if(ok(x,y)){tx=x;ty=y}}}
+ else if(req.kind==='loop'){tx=R.s.x;ty=R.s.y}
+ const walkT=Math.min(T*.4,Math.hypot(tx-x0,ty-y0)/28+1),sx=Math.cos(az),sy=Math.sin(az),span=req.kind==='walk'?Math.min(48,(Math.abs(sx)>Math.abs(sy)?M.W:M.L)*.2):0;
+ const fn=t=>{const u=Math.min(1,t/walkT),s=t>walkT?(t-walkT)/(T-walkT):0,side=span*Math.sin(2*Math.PI*s);let x=x0+(tx-x0)*u+sx*side,y=y0+(ty-y0)*u+sy*side;if(side&&!ok(x,y)){x=tx;y=ty}
+  const h=turnTo(h0,az,Math.min(1,t/1.5))+(s?(req.kind==='walk'?.95:.5)*Math.sin(2*Math.PI*s*1.0+0):0);return{o:[x,y,P.camH+.9*Math.sin(t*11)*(u<1||span?1:0)],h,p:-.34+.05*Math.sin(t*.9),r:.025*Math.sin(t)}};
+ P.go(fn,T);return T}

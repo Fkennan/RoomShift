@@ -98,5 +98,9 @@ export function tips(room, plan) {
   if (g.includes('sleep')) out.push('Keep chargers and screens out of arm’s reach of the bed.');
   if (g.includes('social')) out.push('Seats work best 4 to 8 ft apart, with a surface within reach of each one.');
   if (g.includes('tv')) out.push('Sit about 1.5 times the screen’s diagonal away: around 7 ft for a 55 in TV.');
+  if (room.outdoor) { // indoor advice makes no sense out here
+    const hot = room.items.some(i => i.outdoor === 'grill' || i.outdoor === 'firepit');
+    return [hot && 'Keep the grill or fire pit well clear of walls, railings and anything overhead. Check your building’s or town’s rule; many ask for 10 ft.', floor.length && 'Toys and loose things fit in a lidded deck box.', g.includes('open') && 'Folding or stacking chairs free the floor when nobody is using them.', 'Leave about 3 ft to walk from the door to the seats.'].filter(Boolean).slice(0, 4);
+  }
   return out.slice(0, 4);
 }

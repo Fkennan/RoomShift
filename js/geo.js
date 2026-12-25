@@ -15,14 +15,20 @@ const stacks = (a, b) => a === b || ON.has(b) || (OBJ[a] && OBJ[b] && OBJ[a].gro
 const RAD = Math.PI / 180, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), q = (a, f) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * f))]; };
 const wq = (a, f) => { a = a.sort((x, y) => x[0] - y[0]); let t = 0; for (const p of a) t += p[1]; let c = 0; for (const p of a) if ((c += p[1]) >= t * f) return p[0]; return a.length ? a[a.length - 1][0] : 0; };
 
+// How much each kind of evidence counts toward the stated uncertainty. Set from simulated scans (tests/guided.mjs),
+// so it is only as good as the simulator until checked against real rooms.
+export const FIT = { step: .008, loop: .03 }; // the least a step, or a match between two far-apart views, is ever wrong by
+export const CAL = { floor: .006, wall: 1, drift: .1, misfit: .05, nofloor: .1, scale: .75 };
 export class RoomFit {
   // known: what earlier scans taught about how high this person holds the phone, { h, sd } in inches
-  constructor(known) { this.frames = []; this.fit = null; this.known = known || { h: 54, sd: .09 }; this.hups = []; }
+  constructor(known) { this.frames = []; this.fit = null; this.known = known || { h: 54, sd: .09 }; this.hups = []; this.loops = []; this.closed = []; this.kept = []; this.tapes = []; }
+  // Is this spot past a line the person said the room ends at? (path coordinates, in phone heights)
+  past2(x, y) { for (const l of this.closed) if (x * Math.sin(l.az) + y * Math.cos(l.az) > l.at + .25) return true; return false; }
   // g: { gw, gh, cls, fm, cm } from the segmentation model. move: how the phone moved since the previous frame, { t, s }, or null when that is unknown.
   add(g, pose, W, H, move, walking) {
     const head = Math.atan2(pose.fwd[0], pose.fwd[1]), p = this.frames[this.frames.length - 1], fr = { g, pose, W, H, head, pos: [0, 0], s: 1 };
     // lost track: assume the phone swung round the person
-    if (p) { const a = [ARM * (Math.sin(head) - Math.sin(p.head)), ARM * (Math.cos(head) - Math.cos(p.head))]; fr.move = move && !move.gap ? { x: move.t[0], y: move.t[1], s: move.s } : { x: a[0], y: a[1], s: Math.max(move?.s || 0, walking ? .3 : .1) }; fr.pos = [p.pos[0] + fr.move.x, p.pos[1] + fr.move.y]; }
+    if (p) { const a = [ARM * (Math.sin(head) - Math.sin(p.head)), ARM * (Math.cos(head) - Math.cos(p.head))]; fr.move = move ? { x: move.t[0], y: move.t[1], s: move.s, C: move.C } : { x: a[0], y: a[1], s: walking ? .3 : .1 }; fr.pos = [p.pos[0] + fr.move.x, p.pos[1] + fr.move.y]; }
     this.prep(fr); this.frames.push(fr); return fr;
   }
   // A frame is a grid of labels from the segmentation model. Walking up each column of the grid from the bottom: where
@@ -126,7 +132,7 @@ export class RoomFit {
 
   // A quick look: best rectangle if every frame's position were already right.
   box(full, t0) {
-    const cap = full ? 2400 : 900, P = []; for (const f of this.frames) for (const p of f.pts) P.push([f.pos[0] + p.x * f.s, f.pos[1] + p.y * f.s, p.w, p.base]); if (P.length < 60) return null;
+    const cap = full ? 2400 : 900, P = []; for (const f of this.frames) for (const p of f.pts) { const x = f.pos[0] + p.x * f.s, y = f.pos[1] + p.y * f.s; if (!this.past2(x, y)) P.push([x, y, p.w, p.base]); } if (P.length < 60) return null;
     const Q = P.length > cap ? P.filter((p, i) => p[3] || i % Math.ceil(P.length / cap) === 0) : P, o = [q(this.frames.map(f => f.pos[0]), .5), q(this.frames.map(f => f.pos[1]), .5)]; let best = null;
     const tryT = (th, f0 = .65) => {
       const s = Math.sin(th), c = Math.cos(th), C = Q.map(p => { const x = p[0] - o[0], y = p[1] - o[1]; return [x * s + y * c, x * c - y * s, p[2]]; }), d = [0, 0, 0, 0], n = [0, 0, 0, 0];
@@ -163,7 +169,7 @@ export class RoomFit {
   // A wall never seen (its foot behind furniture, its top above the view) is at least past the clear floor and the
   // furniture seen in that direction.
   past(th, o, k) {
-    const s = Math.sin(th), c = Math.cos(th), v = [], at = (f, az, g) => { const x = f.pos[0] + g * Math.sin(az) - o[0], y = f.pos[1] + g * Math.cos(az) - o[1], P = x * s + y * c, R = x * c - y * s; return [[P, R, -P, -R][k], k % 2 ? P : R]; };
+    const s = Math.sin(th), c = Math.cos(th), v = [], at = (f, az, g) => { if (this.past2(f.pos[0] + g * Math.sin(az), f.pos[1] + g * Math.cos(az))) return [0, 0]; const x = f.pos[0] + g * Math.sin(az) - o[0], y = f.pos[1] + g * Math.cos(az) - o[1], P = x * s + y * c, R = x * c - y * s; return [[P, R, -P, -R][k], k % 2 ? P : R]; };
     for (const f of this.frames) {
       for (const [az, g, add] of f.beyond) { const [u, lat] = at(f, az, g); if (u > .2) v.push(u + (Math.abs(lat) < u * .9 ? add : 0)); }
       for (const p of f.pts) { const [u] = at(f, p.az, p.r); if (u > .2) v.push(u); } // the other walls reach this far toward it
@@ -173,12 +179,14 @@ export class RoomFit {
   // Room and path together, for one direction of the walls. Along each axis every unknown enters linearly.
   joint(f, th, rounds, firm = 1) {
     const F = this.frames, n = F.length, s = Math.sin(th), c = Math.cos(th), P = F.map(r => [r.pos[0] * s + r.pos[1] * c, r.pos[0] * c - r.pos[1] * s]), V = F.map(r => r.pts.map(p => [p.x * s + p.y * c, p.x * c - p.y * s, p.base])), sc = F.map(r => r.s); let d = [...f.d], cost = 0;
-    const M = F.map(r => r.move ? [r.move.x * s + r.move.y * c, r.move.x * c - r.move.y * s, r.move.s * firm] : null);
+    // a measured step in the room's axes, with how sure it is in every direction (inverse covariance)
+    const inv2 = (m, least, k = 1) => { const [xx, xy, yy] = m.C || [m.s ** 2, 0, m.s ** 2], q = least ** 2, a = (xx * s * s + 2 * xy * s * c + yy * c * c) * k + q, b = (xx * c * c - 2 * xy * s * c + yy * s * s) * k + q, d = ((xx - yy) * s * c + xy * (c * c - s * s)) * k, D = a * b - d * d; return [b / D, -d / D, a / D]; };
+    const M = F.map(r => { const m = r.move; return m ? [m.x * s + m.y * c, m.x * c - m.y * s, ...inv2(m, FIT.step, firm ** 2)] : null; });
     for (let it = 0; it < rounds; it++) {
       const eq = [[], []]; cost = 0;
       for (let i = 0; i < n; i++) {
         const G = [[], [], [], [], [], [], [], []], [p, r] = P[i];
-        for (const v of V[i]) { const k = v[2] ? 1 : sc[i], a = v[0] * k, b = v[1] * k, t = [a > 1e-6 ? (d[0] - p) / a : 99, b > 1e-6 ? (d[1] - r) / b : 99, a < -1e-6 ? -(d[2] + p) / a : 99, b < -1e-6 ? -(d[3] + r) / b : 99], w = t.indexOf(Math.min(...t)); if (t[w] > .55 && t[w] < 1.8) G[w + (v[2] ? 4 : 0)].push(v[w % 2]); }
+        for (const v of V[i]) { const k = v[2] ? 1 : sc[i], a = v[0] * k, b = v[1] * k; if (this.closed.length && this.past2((p + a) * s + (r + b) * c, (p + a) * c - (r + b) * s)) continue; const t = [a > 1e-6 ? (d[0] - p) / a : 99, b > 1e-6 ? (d[1] - r) / b : 99, a < -1e-6 ? -(d[2] + p) / a : 99, b < -1e-6 ? -(d[3] + r) / b : 99], w = t.indexOf(Math.min(...t)); if (t[w] > .55 && t[w] < 1.8) G[w + (v[2] ? 4 : 0)].push(v[w % 2]); }
         const off = [];
         for (let w = 0; w < 8; w++) {
           const base = w > 3, k = w % 4, g = G[w]; if (g.length < (base ? 2 : 6)) continue; const m = q(g, .5), v = m * (base ? 1 : sc[i]), plane = [d[0], d[1], -d[2], -d[3]][k], x = k % 2 ? r : p, e = x + v - plane, sp = q(g.map(u => Math.abs(u - m)), .5) / Math.sqrt(g.length);
@@ -187,14 +195,17 @@ export class RoomFit {
         }
         if (off.length) sc[i] = Math.exp(Math.max(-.3, Math.min(.3, off.reduce((a, b) => a + b, 0) / off.length)) * (F[i].sure ? .3 : .6)); // a frame whose depth runs long or short overall
       }
-      for (let ax = 0; ax < 2; ax++) { // unknowns: position of frames 1..n-1, then the two walls on this axis
-        const N = n + 1, A = Array.from({ length: N }, () => new Float64Array(N)), b = new Float64Array(N), ix = i => i - 1;
-        const put = (T, y, w) => { for (const [i, k] of T) { b[i] += w * k * y; for (const [j, l] of T) A[i][j] += w * k * l; } };
-        for (let i = 1; i < n; i++) { const m = M[i], e = P[i][ax] - P[i - 1][ax] - m[ax], z = Math.abs(e) / m[2], w = Math.min(1, 3 / Math.max(z, 1e-9)) / m[2] ** 2; put(i > 1 ? [[ix(i), 1], [ix(i - 1), -1]] : [[ix(i), 1]], m[ax], w); cost += z < 3 ? z * z / 6.25 : (6 * z - 9) / 6.25; } // firm: a measured step is not bent to suit the walls
-        for (const [i, hi, v, w] of eq[ax]) put(i ? [[N - 2 + hi, 1], [ix(i), -1]] : [[N - 2 + hi, 1]], v, w);
-        const now = [d[ax], -d[ax + 2]]; for (let k = 0; k < 2; k++) put([[N - 2 + k, 1]], now[k], .05); for (let i = 0; i < N; i++) A[i][i] += 1e-6;
-        const x = chol(A, b); for (let i = 1; i < n; i++) P[i][ax] = x[ix(i)]; if (x[N - 2] - x[N - 1] > .6) { d[ax] = x[N - 2]; d[ax + 2] = -x[N - 1]; }
-      }
+      // unknowns: both coordinates of views 1..n-1, then the four walls. Everything is solved together.
+      const N = 2 * n + 2, A = Array.from({ length: N }, () => new Float64Array(N)), b = new Float64Array(N), ix = (i, ax) => 2 * (i - 1) + ax, wall = (hi, ax) => N - 4 + 2 * hi + ax;
+      const put = (T, y, w) => { for (const [i, k] of T) { b[i] += w * k * y; for (const [j, l] of T) A[i][j] += w * k * l; } };
+      const link = (i, j, m, Wxx, Wxy, Wyy) => { // the step from view i to view j is m
+        for (const [a, b2, w] of [[0, 0, Wxx], [0, 1, Wxy], [1, 0, Wxy], [1, 1, Wyy]]) for (const [u, su] of i ? [[j, 1], [i, -1]] : [[j, 1]]) { b[ix(u, a)] += su * w * m[b2]; for (const [v, sv] of i ? [[j, 1], [i, -1]] : [[j, 1]]) A[ix(u, a)][ix(v, b2)] += su * sv * w; } };
+      for (let i = 1; i < n; i++) { const [mx, my, a, d2, c2] = M[i], ex = P[i][0] - P[i - 1][0] - mx, ey = P[i][1] - P[i - 1][1] - my, z = Math.sqrt(Math.max(0, a * ex * ex + 2 * d2 * ex * ey + c2 * ey * ey)), w = Math.min(1, 3 / Math.max(z, 1e-9)); link(i - 1, i, [mx, my], a * w, d2 * w, c2 * w); cost += z < 3 ? z * z / 6.25 : (6 * z - 9) / 6.25; } // firm: a measured step is not bent to suit the walls
+      for (const l of this.loops || []) if (l.j < n) { // the same view seen twice: the two places are this far apart
+        const m = [l.x * s + l.y * c, l.x * c - l.y * s, ...inv2(l, FIT.loop)], ex = P[l.j][0] - P[l.i][0] - m[0], ey = P[l.j][1] - P[l.i][1] - m[1], w = 1 / (1 + (m[2] * ex * ex + 2 * m[3] * ex * ey + m[4] * ey * ey) / 9); link(l.i, l.j, m, m[2] * w, m[3] * w, m[4] * w); }
+      for (let ax = 0; ax < 2; ax++) { for (const [i, hi, v, w] of eq[ax]) put(i ? [[wall(+hi, ax), 1], [ix(i, ax), -1]] : [[wall(+hi, ax), 1]], v, w); put([[wall(0, ax), 1]], d[ax], .05); put([[wall(1, ax), 1]], -d[ax + 2], .05); }
+      for (let i = 0; i < N; i++) A[i][i] += 1e-6; const x = chol(A, b); for (let i = 1; i < n; i++) P[i] = [x[ix(i, 0)], x[ix(i, 1)]];
+      for (let ax = 0; ax < 2; ax++) if (x[wall(0, ax)] - x[wall(1, ax)] > .6) { d[ax] = x[wall(0, ax)]; d[ax + 2] = -x[wall(1, ax)]; }
     }
     return { th, d, cost, P, sc };
   }
@@ -218,13 +229,101 @@ export class RoomFit {
     const raw = { th: best.th, d: best.d, n: best.n }; let th = best.th, d = best.d, n = best.n; const start = this.frames[0].head; // call the wall nearest to where the scan started wall 1
     for (let k = 0; k < 4 && Math.abs(wrap(th - start)) > 46 * RAD; k++) { th += Math.PI / 2; d = [d[1], d[2], d[3], d[0]]; n = [n[1], n[2], n[3], n[0]]; }
     const f = { raw, th: wrap(th), d, n, v: best.cost }; const sc = this.scale(f); f.camH = sc.h; f.sd = sc.sd; const k = f.camH, lim = v => Math.max(30, Math.min(1200, v)); f.W = Math.round(lim((d[1] + d[3]) * k)); f.L = Math.round(lim((d[0] + d[2]) * k));
-    f.guessed = n.filter(v => v < .015).length; f.cuts = []; f.cw = []; this.fit = f; this.shape(f); this.learnUp(f); return f;
+    f.guessed = n.filter(v => v < .015).length; f.cuts = []; f.cw = []; this.fit = f; this.cap(f); this.shape(f); this.cap(f); this.applyTapes(f); this.learnUp(f); return f;
+  }
+  // A side the person said ends at an opening: the wall runs straight across it.
+  cap(f) {
+    let moved = false; for (const l of this.closed) for (let k = 0; k < 4; k++) if (Math.cos(f.th + k * Math.PI / 2 - l.az) > .8 && Math.abs(f.d[k] - l.at) > .25) { f.d[k] = l.at; moved = true; }
+    if (moved) { f.W = Math.round(Math.max(30, Math.min(1200, (f.d[1] + f.d[3]) * f.camH))); f.L = Math.round(Math.max(30, Math.min(1200, (f.d[0] + f.d[2]) * f.camH))); }
+  }
+  // Which of the fit's two directions a tape measurement runs along: 'W', 'L' or null.
+  static axis(f, az) { return Math.abs(Math.cos(az - f.th)) > .7 ? 'L' : Math.abs(Math.sin(az - f.th)) > .7 ? 'W' : null; }
+  // Tape measurements are taken as true: they set the scale of everything, and the measured direction is exactly that long.
+  // A tape number that is nothing like what the camera saw on that axis (an opening it did not notice, say) sets that
+  // length but is not allowed to stretch everything else.
+  tapeScale(f, near) {
+    const v = []; for (const t of this.tapes) { const a = RoomFit.axis(f, t.az); if (!a) continue; const k = t.inches / (a === 'W' ? f.d[1] + f.d[3] : f.d[0] + f.d[2]); if (!near || (k / near > .75 && k / near < 1.33)) v.push(k); }
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+  }
+  applyTapes(f) {
+    const k = this.tapeScale(f, f.camH) || (this.tapes.some(t => RoomFit.axis(f, t.az)) ? f.camH : 0); if (!k) return; const W0 = f.W, L0 = f.L, done = {}; f.camH = k; f.sd = .002;
+    for (const t of this.tapes) { const a = RoomFit.axis(f, t.az); if (!a) continue; const [i, j] = a === 'W' ? [1, 3] : [0, 2], extra = t.inches / k - f.d[i] - f.d[j]; f.d[i] += extra / 2; f.d[j] += extra / 2; done[a] = t.inches; }
+    f.W = done.W || Math.round((f.d[1] + f.d[3]) * k); f.L = done.L || Math.round((f.d[0] + f.d[2]) * k); f.taped = done;
+    f.cuts = f.cuts.map(c => ({ x0: Math.round(c.x0 * f.W / W0), x1: Math.round(c.x1 * f.W / W0), y0: Math.round(c.y0 * f.L / L0), y1: Math.round(c.y1 * f.L / L0) }));
+  }
+  // The same for an outline of any shape: stretch it so the taped directions come out exactly.
+  applyPoly(f) {
+    if (!f.poly || !this.tapes.length) return; const done = {}; for (const t of this.tapes) { const a = RoomFit.axis(f, t.az); if (a) done[a] = t.inches; }
+    const kx = done.W ? done.W / f.W : 1, ky = done.L ? done.L / f.L : 1; f.poly = f.poly.map(([x, y]) => [x * kx, y * ky]); f.cuts = f.cuts.map(c => ({ x0: c.x0 * kx, x1: c.x1 * kx, y0: c.y0 * ky, y1: c.y1 * ky })); f.W = done.W || f.W; f.L = done.L || f.L; f.taped = done;
+  }
+  // How far off each dimension is likely to be, as a share of it (one standard deviation). Evidence: how many views saw
+  // each wall, how well they agree on where it stands, how much the movement tracking could have slipped between the
+  // two walls, and how sure the scale is. Returns { W, L, scale, sides, feat }.
+  uncertainty(f = this.fit) {
+    const s = Math.sin(f.th), c = Math.cos(f.th), d = f.d, F = this.frames, at = [[], [], [], []], all = [0, 0, 0, 0];
+    F.forEach((fr, i) => {
+      const e = [[], [], [], []]; for (const p of fr.pts) {
+        const k = p.base ? 1 : fr.s, x = fr.pos[0] + p.x * k, y = fr.pos[1] + p.y * k, P = x * s + y * c, R = x * c - y * s; if (this.past2(x, y)) continue;
+        const u = [P, R, -P, -R]; let w = -1, b = -9; for (let j = 0; j < 4; j++) { const t = u[j] - d[j]; if (t > b) { b = t; w = j; } } all[w]++; if (Math.abs(b) < Math.max(.25, d[w] * .08)) e[w].push(b);
+      }
+      for (let k = 0; k < 4; k++) if (e[k].length >= 2) at[k].push([i, q(e[k], .5), e[k].length]);
+    });
+    const sides = at.map((v, k) => {
+      const ext = d[k] + d[(k + 2) % 4], n = v.length, pts = v.reduce((t, a) => t + a[2], 0), share = pts / Math.max(1, all[k]);
+      if (n < 3 || pts < 12) return { k, n, share, se: .12 * ext, when: -1 };
+      const m = q(v.map(a => a[1]), .5), sp = 1.48 * q(v.map(a => Math.abs(a[1] - m)), .5);
+      return { k, n, share, se: Math.hypot(sp / Math.sqrt(n / 3), .006 * ext, .15 * Math.abs(m)), when: v.reduce((t, a) => t + a[0], 0) / n, spread: sp };
+    });
+    const tracked = i => F[i].move ? F[i].move.s ** 2 : 0;
+    const dim = (i, j) => {
+      const ext = d[i] + d[j], a = sides[i], b = sides[j]; let drift = 0; if (a.when >= 0 && b.when >= 0) { for (let t = Math.round(Math.min(a.when, b.when)) + 1; t <= Math.max(a.when, b.when); t++) drift += tracked(t); if (this.loops.length) drift /= 1 + this.loops.length / 3; }
+      return { wall: Math.hypot(a.se, b.se) / ext, drift: Math.sqrt(drift) / ext };
+    };
+    const W = dim(1, 3), L = dim(0, 2), okShare = F.filter(r => r.ok).length / Math.max(1, F.length), feat = { misfit: this.misfit(f), floor: okShare, cuts: f.cuts.length, poly: f.poly ? 1 : 0, views: F.length, W, L };
+    const shape = x => Math.hypot(CAL.floor, CAL.wall * x.wall, CAL.drift * x.drift, CAL.misfit * feat.misfit, CAL.nofloor * (1 - okShare));
+    const scale = this.tapes.length ? .001 : f.sd * CAL.scale, out = { scale, sides, feat };
+    // a wide opening nobody has answered about yet: that length could end at it
+    const gaps = this.openSpaces(f), doubt = n => gaps.filter(o => (o.k % 2 === 1) === (n === 'W')).reduce((m, o) => { const cut = d[o.k] - o.at, ext = n === 'W' ? d[1] + d[3] : d[0] + d[2]; return Math.max(m, cut / Math.max(.5, ext - cut)); }, 0) / 2;
+    for (const [n, x] of [['W', W], ['L', L]]) {
+      const other = n === 'W' ? 'L' : 'W';
+      // a taped length is as good as the tape; with one tape the other length rests on the shape alone
+      out[n] = f.taped?.[n] ? .125 / f.taped[n] : Math.min(.6, Math.hypot(shape(x), f.taped?.[other] ? 0 : scale, doubt(n)));
+    }
+    return out;
+  }
+  // Wide gaps in a wall with another wall well beyond them: an archway, an open plan, or a deep alcove. Ask which.
+  openSpaces(f = this.fit) {
+    const s = Math.sin(f.th), c = Math.cos(f.th), d = f.d, pts = [], found = [], B = .25;
+    for (const fr of this.frames) for (const p of fr.pts) { const k = p.base ? 1 : fr.s, x = fr.pos[0] + p.x * k, y = fr.pos[1] + p.y * k; if (!this.past2(x, y)) pts.push([x * s + y * c, x * c - y * s]); }
+    for (let k = 0; k < 4; k++) {
+      const lo = k % 2 ? -d[2] : -d[3], hi = k % 2 ? d[0] : d[1], S = [];
+      for (const [P, R] of pts) { const u = [P, R, -P, -R][k], lat = k % 2 ? P : R; if (u > .5 && lat > lo - .15 && lat < hi + .15) S.push([u, Math.max(0, Math.floor((lat - lo) / B)), lat]); }
+      const nb = Math.ceil((hi - lo) / B) + 1; let best = null;
+      for (let u = .6; u < d[k] + .2; u += .1) {
+        const near = new Array(nb + 1).fill(0), far = new Array(nb + 1).fill(0); let nn = 0, nf = 0;
+        // the two side walls have points at every distance, so their own strips do not count as a wall across this side
+        for (const [v, b, l] of S) { if (b > nb) continue; if (Math.abs(v - u) < .15) { if (l > lo + .25 && l < hi - .25) { near[b]++; nn++; } } else if (v > u + .8) { far[b]++; nf++; } }
+        if (nn < 16 || nf < 16 || (best && nn <= best.nn)) continue;
+        // a stretch of wall (a jamb, two strips wide or more), then a gap with another wall seen somewhere behind it
+        const wall = i => near[i] >= 3, run = (i, step) => { let n = 0; while (wall(i + n * step)) n++; return n; }, last = Math.floor((hi - lo) / B) - 1;
+        for (let a = 1; a < nb - 1 && f.camH; a++) {
+          if (wall(a) === wall(a + 1)) continue; const dir = wall(a) ? 1 : -1, edge = dir > 0 ? a : a + 1, jamb = run(edge, -dir); if (jamb < 2) continue;
+          let z = edge + dir; while (z > 0 && z < last && !wall(z)) z += dir; const both = wall(z) && run(z, dir) >= 2, from = Math.min(edge, z) + 1, to = both ? Math.max(edge, z) : dir > 0 ? last + 1 : edge; const i0 = dir > 0 ? edge + 1 : both ? z + 1 : 0, i1 = both ? Math.max(edge, z) : to;
+          const gap = (i1 - i0) * B * f.camH, seen = far.slice(i0, i1).filter(v => v >= 2).length / Math.max(1, i1 - i0); if (!both && jamb < 4) continue;
+          if (gap >= 44 && gap <= (hi - lo) * f.camH - 48 && seen >= (both ? .3 : .6) && (!best || nn > best.nn)) best = { u, nn, gap: Math.round(gap), mid: lo + (i0 + i1) / 2 * B };
+        }
+      }
+      if (best && this.kept.some(a => Math.cos(f.th + k * Math.PI / 2 - a) > .8)) best = null;
+      if (best) found.push({ k, az: wrap(f.th + k * Math.PI / 2), at: best.u, widthIn: best.gap, mid: best.mid });
+    }
+    // the ones that would shrink the room most come first
+    return found.sort((a, b) => (d[b.k] - b.at) - (d[a.k] - a.at));
   }
   // How badly the walls seen disagree with a finished room shape: lower is better.
   misfit(f) {
     const s = Math.sin(f.th), c = Math.cos(f.th), d = f.d; let t = 0, n = 0; const wt = [0, 0, 0, 0], wn = [0, 0, 0, 0], wc = [0, 0, 0, 0];
     for (const fr of this.frames) for (const p of fr.pts) {
-      const k = p.base ? 1 : fr.s, x = fr.pos[0] + p.x * k, y = fr.pos[1] + p.y * k, P = x * s + y * c, R = x * c - y * s;
+      const k = p.base ? 1 : fr.s, x = fr.pos[0] + p.x * k, y = fr.pos[1] + p.y * k, P = x * s + y * c, R = x * c - y * s; if (this.past2(x, y)) continue;
       let e = Math.max(P - d[0], -d[2] - P, R - d[1], -d[3] - R), side = -1; // outside the box: distance to it
       if (e < 0) { const dd = [d[0] - P, P + d[2], d[1] - R, R + d[3]]; e = Math.min(...dd); side = dd.indexOf(e); for (const q of f.cw) { const inside = P > q.P0 && P < q.P1 && R > q.R0 && R < q.R1, g = inside ? Math.min(P - q.P0, q.P1 - P, R - q.R0, q.R1 - R) : Math.hypot(Math.max(0, q.P0 - P, P - q.P1), Math.max(0, q.R0 - R, R - q.R1)); if (g < e) { e = g; side = -1; } } }
       const w = p.base ? 3 : 1, m = Math.min(Math.abs(e), .4); t += w * m; n += w; if (side >= 0) { wt[side] += w * m; wn[side] += w; wc[side]++; }
@@ -237,7 +336,7 @@ export class RoomFit {
   // Works in the room's own axes: P runs toward wall 1, R toward wall 2, both in phone heights.
   shape(f) {
     const s = Math.sin(f.th), c = Math.cos(f.th), rot = p => [p[0] * s + p[1] * c, p[0] * c - p[1] * s], pts = [];
-    for (const fr of this.frames) { const cam = rot(fr.pos); for (const p of fr.pts) { const k = p.base ? 1 : fr.s, q = rot([fr.pos[0] + p.x * k, fr.pos[1] + p.y * k]); pts.push({ P: q[0], R: q[1], w: p.base ? 3 : 1, base: p.base, cam }); } }
+    for (const fr of this.frames) { const cam = rot(fr.pos); for (const p of fr.pts) { const k = p.base ? 1 : fr.s, w = [fr.pos[0] + p.x * k, fr.pos[1] + p.y * k]; if (this.past2(...w)) continue; const q = rot(w); pts.push({ P: q[0], R: q[1], w: p.base ? 3 : 1, base: p.base, cam }); } }
     if (pts.length < 200) return;
     const d = [...f.d], nv = (q, k) => [q.P, q.R, -q.P, -q.R][k], lat = (q, k) => k % 2 ? q.P : q.R, lo = k => k % 2 ? -d[2] : -d[3], hi = k => k % 2 ? d[0] : d[1];
     for (let pass = 0; pass < 2; pass++) for (let k = 0; k < 4; k++) { // a wall further out than the box, seen clearly, moves that side out
@@ -284,6 +383,9 @@ export class RoomFit {
   }
   // How high the phone is, in inches: the height at which doors, ceilings and furniture of standard size come out right.
   scale(f) {
+    const cam = this.seenScale(f), tk = this.tapeScale(f, cam.h); return tk ? { h: tk, sd: .002 } : cam;
+  }
+  seenScale(f) {
     const T = l => this.frames.flatMap(fr => fr.top.filter(t => t.l === l).map(t => 1 + this.reach(f, fr.pos, t.az) * Math.tan(t.el))), clue = [];
     const door = T(L.door).filter(h => h > 1.15 && h < 2), ceil = T(L.ceiling).filter(h => h > 1.35 && h < 2.8);
     if (door.length > 11) clue.push([q(door, .5), [[81, .9], [84, .05], [96, .05]], .035]); if (ceil.length > 11) clue.push([q(ceil, .5), [[96, .58], [108, .22], [84, .04], [90, .05], [102, .03], [120, .08]], .03]);
@@ -302,7 +404,7 @@ export class RoomFit {
     for (const fr of this.frames) { for (const m of fr.wall) { const [b] = at(fr, m); if (b) b.all += 2; } for (const m of fr.marks) { const [b, h] = at(fr, m); if (!b) continue; b.all++; if (m.l === L.door) { b.door++; b.lo = Math.min(b.lo, h); b.hi = Math.max(b.hi, h); } else b.window++; } }
     const out = { doors: [], windows: [] };
     H.forEach((bins, wall) => {
-      for (const [kind, min, max, need] of [['door', 21, 76, .4], ['window', 18, 144, .3]]) {
+      for (const [kind, min, max, need] of [['door', 21, 76, .35], ['window', 18, 144, .3]]) {
         const on = bins.map((b, i) => { let v = 0, a = 0; for (let j = i - 1; j <= i + 1; j++) if (bins[j]) { v += bins[j][kind]; a += bins[j].all; } return a > 6 && v / a > need; });
         for (let i = 0; i < on.length; i++) if (on[i]) { let j = i; while (j < on.length && (on[j] || on[j + 1])) j++; const w = (j - i) * N, seg = bins.slice(i, j); const tall = kind !== 'door' || (Math.min(...seg.map(b => b.lo)) < .6 && Math.max(...seg.map(b => b.hi)) > 1.15);
           if (w >= min && w <= max && tall) { const width = kind === 'door' && w < 44 ? Math.max(28, Math.min(36, w)) : w, L2 = len(wall); out[kind + 's'].push({ wall, width: Math.min(width, L2), pos: Math.max(width / 2, Math.min(L2 - width / 2, (i * N + j * N) / 2)), n: seg.reduce((s, b) => s + b[kind], 0) }); } i = j; }
@@ -318,7 +420,7 @@ RoomFit.prototype.polyOpenings = function (f) {
   const at = (fr, m) => { const t = this.reach(f, fr.pos, m.az), e = E[this.edge]; if (!e) return [null, 0]; const along = (this.at[0] - e.a[0]) * e.ux + (this.at[1] - e.a[1]) * e.uy; return [e.bins[Math.max(0, Math.min(e.bins.length - 1, Math.floor(along / N)))], 1 + t * Math.tan(m.el)]; };
   for (const fr of this.frames) { for (const m of fr.wall) { const [b] = at(fr, m); if (b) b.all += 2; } for (const m of fr.marks) { const [b, h] = at(fr, m); if (!b) continue; b.all++; if (m.l === L.door) { b.door++; b.lo = Math.min(b.lo, h); b.hi = Math.max(b.hi, h); } else b.window++; } }
   const out = { doors: [], windows: [] };
-  for (const e of E) for (const [kind, min, max, need] of [['door', 21, 76, .4], ['window', 18, 144, .3]]) {
+  for (const e of E) for (const [kind, min, max, need] of [['door', 21, 76, .35], ['window', 18, 144, .3]]) {
     const B = e.bins, on = B.map((b, i) => { let v = 0, a = 0; for (let j = i - 1; j <= i + 1; j++) if (B[j]) { v += B[j][kind]; a += B[j].all; } return a > 6 && v / a > need; });
     for (let i = 0; i < on.length; i++) if (on[i]) { let j = i; while (j < on.length && (on[j] || on[j + 1])) j++; const w = (j - i) * N, seg = B.slice(i, j), tall = kind !== 'door' || (Math.min(...seg.map(b => b.lo)) < .6 && Math.max(...seg.map(b => b.hi)) > 1.15);
       if (w >= min && w <= max && tall) { const width = Math.min(e.len, kind === 'door' && w < 44 ? Math.max(28, Math.min(36, w)) : w), c = Math.max(width / 2, Math.min(e.len - width / 2, (i + j) * N / 2)), x = e.a[0] + e.ux * c, y = e.a[1] + e.uy * c;
@@ -333,4 +435,10 @@ export function fill(inv, gw, gh) {
   const n = gw * gh; for (let pass = 0; pass < gw + gh; pass++) { let left = 0; const src = inv.slice(); for (let i = 0; i < n; i++) { if (src[i]) continue; const x = i % gw; let t = 0, m = 0; for (const j of [x > 0 ? i - 1 : -1, x < gw - 1 ? i + 1 : -1, i - gw, i + gw]) if (j >= 0 && j < n && src[j]) { t += src[j]; m++; } if (m) inv[i] = t / m; else left++; } if (!left || left === n) break; }
   return inv;
 }
-function chol(A, b) { const n = b.length, x = Float64Array.from(b); for (let i = 0; i < n; i++) { const R = A[i]; for (let j = 0; j <= i; j++) { let s = R[j]; const Q = A[j]; for (let k = 0; k < j; k++) s -= R[k] * Q[k]; R[j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / Q[j]; } } for (let i = 0; i < n; i++) { let s = x[i]; for (let k = 0; k < i; k++) s -= A[i][k] * x[k]; x[i] = s / A[i][i]; } for (let i = n - 1; i >= 0; i--) { let s = x[i]; for (let k = i + 1; k < n; k++) s -= A[k][i] * x[k]; x[i] = s / A[i][i]; } return x; }
+// Solves A x = b for a symmetric matrix that is empty far from its diagonal except in its last rows: leading zeros are skipped.
+function chol(A, b) {
+  const n = b.length, x = Float64Array.from(b), f = new Int32Array(n);
+  for (let i = 0; i < n; i++) { const R = A[i]; let k0 = 0; while (k0 < i && !R[k0]) k0++; f[i] = k0; for (let j = k0; j <= i; j++) { let s = R[j]; const Q = A[j]; for (let k = Math.max(k0, f[j]); k < j; k++) s -= R[k] * Q[k]; R[j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / Q[j]; } }
+  for (let i = 0; i < n; i++) { let s = x[i]; for (let k = f[i]; k < i; k++) s -= A[i][k] * x[k]; x[i] = s / A[i][i]; }
+  for (let i = n - 1; i >= 0; i--) { x[i] /= A[i][i]; for (let k = f[i]; k < i; k++) x[k] -= A[i][k] * x[i]; } return x;
+}

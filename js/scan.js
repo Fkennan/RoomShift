@@ -5,30 +5,33 @@ import { RoomFit, fill } from './geo.js';
 import { Things } from './objects.js';
 import { outline, outsideRects } from './outline.js';
 import { rect } from './engine.js';
+import { next, believable } from './coach.js';
+import { Place } from './place.js';
+const STAY = { t: [0, 0, 0], C: [0, 0, 0], s: 0, n: 0 }; // the same moment as the key view
 const turn = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.fwd.reduce((s, v, i) => s + v * b.fwd[i], 0)))) * 57.3;
 export class Scan {
-  constructor({ height, lens } = {}) { this.path = new Path(lens); this.fit = new RoomFit(height); this.things = new Things(); this.rec = null; this.pend = []; this.walking = true; this.dark = 0; this.at = 0; }
-  see(gray, w, h, pose) { this.gray = [gray, w, h]; this.pose = pose; this.at++; const k = this.path.key; if (!k) return; this.rec = this.path.step(gray, w, h, pose);
-    if (turn(pose, k.pose) > 7 || this.path.alive < .6) { const rec = this.rec, n = this.path.begin(gray, w, h, pose); n.before = rec; n.relay = true; this.rec = { key: n, pose, pts: [] }; } } // fresh points between measurements
+  constructor({ height, lens } = {}) { this.path = new Path(lens); this.fit = new RoomFit(height); this.things = new Things(); this.rec = null; this.pend = []; this.walking = true; this.dark = 0; this.at = 0; this.limit = 160; this.round = 0; this.loops = []; this.tried = new Set(); this.fit.loops = this.loops; this.asked = []; this.result = null; this.place = new Place(); }
+  see(gray, w, h, pose) { this.gray = [gray, w, h]; this.pose = pose; this.at++; const k = this.path.key; if (!k) return; this.rec = this.path.step(gray, w, h, pose); if (this.rec) { this.rec.at = this.at; this.rec.dt = this.at - k.at; }
+    if (turn(pose, k.pose) > 7 || this.path.alive < .6) { const rec = this.rec, n = this.path.begin(gray, w, h, pose); n.before = rec; n.relay = true; n.at = this.at; this.rec = { key: n, pose, pts: [], at: this.at, dt: 0 }; } } // fresh points between measurements
   // Worth labelling now? When the view has turned or the phone has moved since the last labelled view. Holding still
   // costs nothing: the model rests.
   get due() {
-    const k = this.main; if (!k || this.renew) return true; if (this.pend.length || this.fit.frames.length >= 160) return false;
-    if (turn(this.pose, k.pose) > 8) return true; const m = Scan.since(this.rec); if (m && !m.gap && Math.hypot(m.t[0], m.t[1]) > .22) return true;
+    const k = this.main; if (!k || this.renew) return true; if (this.pend.length || this.fit.frames.length >= this.limit) return false;
+    if (turn(this.pose, k.pose) > 8) return true; const m = Scan.since(this.rec); if (m && Math.hypot(m.t[0], m.t[1]) > .22) return true;
     return this.at - k.at > 25 && turn(this.pose, k.pose) > 3; // a slow drift still adds a view now and then
   }
   take() {
-    if (!this.due) return null; const rec = this.rec, key = this.path.begin(...this.gray, this.pose); key.before = rec; key.walking = this.walking; key.at = this.at;
-    this.rec = { key, pose: this.pose, pts: [] }; this.main = key; this.renew = false; this.pend.push(key); return { kind: 'measure', key, pose: this.pose };
+    if (!this.due) return null; this.place.light(this.gray[0]); const rec = this.rec, key = this.path.begin(...this.gray, this.pose); key.before = rec; key.walking = this.walking; key.at = this.at; key.img = Uint8Array.from(this.gray[0]); key.round = this.round;
+    this.rec = { key, pose: this.pose, pts: [], at: this.at, dt: 0 }; this.main = key; this.renew = false; this.pend.push(key); return { kind: 'measure', key, pose: this.pose };
   }
   drop(job) { if (job?.kind === 'measure') { this.pend = this.pend.filter(k => k !== job.key); this.renew = true; job.key.lost = true; } }
   measured(job, grid, W, H) {
     const { key } = job; this.pend = this.pend.filter(k => k !== key); const mv = Scan.since(key.before, this.path.lens);
-    const fr = this.fit.add(grid, key.pose, W, H, mv, key.walking), up = Path.borrow(key), have = fr.meas; key.fr = fr; fr.key = key; this.dark = fr.ok ? 0 : this.dark + 1;
+    const fr = this.fit.add(this.place.see(grid), key.pose, W, H, mv, key.walking), up = Path.borrow(key), have = fr.meas; key.fr = fr; fr.key = key; this.dark = fr.ok ? 0 : this.dark + 1;
     if (up && have < fr.raw.length * .5) { // little measured in view: carry distances over from the view before, then fill the gaps
       const { gw, gh } = fr, inv = fr.raw.slice(); for (let i = 0; i < inv.length; i++) if (!inv[i]) inv[i] = up((i % gw + .5) / gw, (Math.floor(i / gw) + .5) / gh) || 0; fr.inv = fill(inv, gw, gh); key.rough = true;
     }
-    key.depth = this.fit.depthOf(fr) || up;
+    key.depth = this.fit.depthOf(fr) || up; this.place.adapt(this.fit); this.settle(fr);
     // Nothing is measured or shown while scanning: the room, its size, its shape and the furniture are all worked out
     // once, after the camera stops. Only a rough, hidden guess of where the walls are is kept up now and then, because
     // following the phone's movement goes much better when it knows roughly how far away the walls are.
@@ -38,8 +41,28 @@ export class Scan {
   // Movement since the last measured view, added up over any views in between. null when the trail is broken.
   static since(rec, learn) {
     if (!rec) return null; const k = rec.key; if (!k.fr) { if (!k.before) return null; if (k.sum === undefined) { const s = Scan.since(k.before, learn); if (!s && !Scan.root(k.before)) return null; k.sum = s; } if (k.sum === null) return null; k.depth ||= Path.borrow(k); }
-    if (rec.mv === undefined) rec.mv = !rec.pts.length ? { t: [0, 0, 0], s: rec.pose === k.pose ? 0 : .14 } : Path.moved(rec, learn) || { t: [0, 0, 0], s: .14, gap: 1 }; // a short gap: position unknown to about a foot
-    const m = rec.mv; if (k.fr) return m; return { t: [m.t[0] + k.sum.t[0], m.t[1] + k.sum.t[1], 0], gap: m.gap || k.sum.gap, s: m.gap || k.sum.gap ? Math.min(.3, m.s + k.sum.s) : Math.hypot(m.s, k.sum.s) };
+    if (rec.mv === undefined) rec.mv = rec.pts.length || rec.dt ? Path.moved(rec, learn) || STAY : STAY;
+    const m = rec.mv; if (k.fr) return m; const C = m.C.map((v, i) => v + k.sum.C[i]); return { t: [m.t[0] + k.sum.t[0], m.t[1] + k.sum.t[1], 0], C, s: Math.sqrt(Math.max(C[0], C[2])), n: Math.min(m.n, k.sum.n) };
+  }
+  // Picks up the trail again after the camera was paused.
+  settle(fr) {
+    const F = this.fit.frames, i = F.length - 1, key = fr.key; if (i < 1) return;
+    if (key.round !== F[i - 1].key?.round) { // the camera was paused: find an earlier view like this one, else trust the walls
+      fr.move.s = 1.2; fr.move.C = null; const hit = this.look(i); if (hit) { const a = F[hit.i].pos; fr.pos = [a[0] + hit.x, a[1] + hit.y]; fr.move.x = fr.pos[0] - F[i - 1].pos[0]; fr.move.y = fr.pos[1] - F[i - 1].pos[1]; this.loops.push(hit); } return;
+    }
+  }
+  // Is view i the same scene as an earlier view? Returns how far the phone had moved between them.
+  look(i) {
+    const F = this.fit.frames, fr = F[i], cand = [];
+    for (let j = 0; j < i - 7; j++) { const o = F[j]; if (!o.ok || !o.key?.img) continue; const t = turn(o.pose, fr.pose), far = Math.hypot(o.pos[0] - fr.pos[0], o.pos[1] - fr.pos[1]); if (t < 16 && far < 1.4) cand.push([t / 16 + far, j]); }
+    for (const [, j] of cand.sort((a, b) => a[0] - b[0]).slice(0, 3)) { const o = F[j], m = Path.match({ img: o.key.img, w: o.key.w, h: o.key.h, pose: o.key.pose, depth: o.key.depth }, fr.key); if (m) return { i: j, j: i, x: m.t[0], y: m.t[1], s: Math.max(.05, m.s), C: m.C }; }
+    return null;
+  }
+  // Views seen again later tie the two ends of the walk together.
+  close() {
+    const F = this.fit.frames; let found = 0;
+    for (let i = 8; i < F.length && found < 40; i++) { if (i % 2 || this.tried.has(F[i]) || !F[i].ok || !F[i].key?.img) continue; this.tried.add(F[i]); const hit = this.look(i); if (hit) { this.loops.push(hit); found++; } }
+    this.fit.loops = this.loops;
   }
   static root(rec) { let k = rec?.key; while (k && !k.fr && k.relay) k = k.before?.key; return k?.fr || null; }
   static at(rec) { const f = Scan.root(rec); if (!f) return null; const m = Scan.since(rec); return m ? [f.pos[0] + m.t[0], f.pos[1] + m.t[1]] : [...f.pos]; }
@@ -58,7 +81,7 @@ export class Scan {
     const F = this.fit.frames, seen = new Set();
     for (const fr of F) { fr.f = 0; this.fit.prep(fr); if (fr.key) { const d = this.fit.depthOf(fr); if (d) { fr.key.depth = d; fr.key.rough = fr.meas < fr.raw.length * .5; } } }
     for (const fr of F) { let r = fr.key?.before; while (r && !seen.has(r)) { seen.add(r); r.mv = undefined; const k = r.key; if (k.fr) break; k.sum = undefined; if (k.relay) k.depth = undefined; r = k.before; } }
-    for (const fr of F.slice(1)) { const m = fr.key && Scan.since(fr.key.before); if (m && !m.gap) fr.move = { x: m.t[0], y: m.t[1], s: m.s }; }
+    for (const fr of F.slice(1)) { const m = fr.key && Scan.since(fr.key.before); if (m) fr.move = { x: m.t[0], y: m.t[1], s: m.s, C: m.C }; }
   }
   finish() {
     if (this.fit.frames.filter(f => f.ok).length < 4) return null; this.sizes(); let f = this.fit.solve(true); if (!f) return null;
@@ -66,11 +89,37 @@ export class Scan {
     for (let pass = 0; pass < 2; pass++) { // keep each new try only if the walls agree better
       const keep = F.map(r => [r.pos, r.move, r.s]), a = this.fit.misfit(f); this.retrack(); const f2 = this.fit.solve(true);
       if (f2 && this.fit.misfit(f2) < a * .97) f = f2; else { F.forEach((r, i) => [r.pos, r.move, r.s] = keep[i]); this.fit.fit = f; break; }
-    } this.things.build(this.fit, true); this.unblock(f); this.sizes();
+    } this.close();
+    if (this.loops.length) { const keep = F.map(r => [r.pos, r.move, r.s]), a = this.fit.misfit(f), f2 = this.fit.solve(true); if (f2 && this.fit.misfit(f2) < a * 1.04) f = f2; else { F.forEach((r, i) => [r.pos, r.move, r.s] = keep[i]); this.fit.loops = []; this.fit.fit = f; } this.fit.loops = this.loops; }
+    this.things.outdoor = this.place.info.outdoor; this.things.build(this.fit, true); this.unblock(f); this.sizes();
     const s = this.fit.scale(f); if (Math.abs(s.h - f.camH) > .2) { f = this.fit.solve(false) || f; this.unblock(f); } this.things.build(this.fit, true);
     // the room's true outline, whatever its shape
     const o = outline(this.fit, this.things);
     if (o && !o.rect) { const k = f.camH; f.d[3] -= o.dx / k; f.d[0] -= o.dy / k; f.W = o.W; f.L = o.L; f.d[1] = o.W / k - f.d[3]; f.d[2] = o.L / k - f.d[0]; f.cw = []; f.poly = o.poly; f.cuts = outsideRects(o.poly, o.W, o.L); this.things.build(this.fit, true); }
-    return f;
+    this.fit.applyPoly(f); this.result = f; return f;
   }
+  // What the coach gets to look at. After a fit: the whole picture. While filming: the rough hidden fit.
+  coachState(live = !this.result) {
+    const f = this.fit.fit, F = this.fit.frames, recent = F.slice(-6), st = { live, asked: this.asked, heading: this.pose ? Math.atan2(this.pose.fwd[0], this.pose.fwd[1]) : 0 };
+    st.dark = F.length < 6 ? 0 : (live ? recent : F).filter(r => r.noisy).length / (live ? recent : F).length; st.floor = F.length < 6 ? 1 : (live ? recent : F).filter(r => r.ok).length / (live ? recent : F).length;
+    if (!f || (live && (this.around < .9 || F.length < 20))) return st;
+    const u = this.fit.uncertainty(f); st.unc = { W: u.W, L: u.L }; st.sides = u.sides; st.size = { W: f.W, L: f.L }; st.taped = f.taped || {};
+    st.wallAz = [0, 1, 2, 3].map(k => f.th + k * Math.PI / 2); st.ext = [0, 1, 2, 3].map(k => f.d[k] + f.d[(k + 2) % 4]); if (!live) st.open = this.fit.openSpaces(f);
+    return st;
+  }
+  // The next thing to ask, or null when there is nothing worth asking.
+  ask(live) { return next(this.coachState(live)); }
+  // The person's reply. yes / no for an opening, inches for a tape. Returns false if a tape number cannot be right.
+  reply(req, value) {
+    if (req.kind === 'tape') {
+      const f = this.result || this.fit.fit; if (value === null) { this.asked.push(req.id); return true; }
+      // far from what the camera saw: ask once more, and believe the person if they say the same again
+      if (!believable(value, req.axis === 'W' ? f.W : f.L) && !(Math.abs(value / this.doubt - 1) < .02)) { this.doubt = value; return false; }
+      this.fit.tapes.push({ az: req.az, inches: value });
+    }
+    if (req.kind === 'yesno') { if (value === false) this.fit.closed.push({ az: req.az, at: req.at }); else this.fit.kept.push(req.az); }
+    this.asked.push(req.id); return true;
+  }
+  // The camera comes back on and the same scan carries on.
+  resume() { this.round++; this.limit = this.fit.frames.length + 70; this.path.key = null; this.rec = null; this.main = null; this.pend = []; this.renew = false; this.dark = 0; }
 }

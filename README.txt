@@ -45,6 +45,10 @@ WHAT RUNS WHERE
   exactly how far away that spot is (js/geo.js). Furniture and clutter are pieced together on the
   floor plan from every view (js/objects.js).
   The model downloads once from huggingface.co. Video is never saved or uploaded.
+- Naming things: on the phone, after the camera is off (js/recognise.js). TinyCLIP ViT-39M/16 (MIT licence)
+  compares up to three small crops of each thing with about 2,500 words (js/vocab.js). About 86 MB, downloaded
+  once from huggingface.co and kept. When it is unsure it asks. Without it (offline the first time, old phone)
+  things keep the names the scanner gave them. lab/recognise.html tries the model on any photo.
 - Requests and layouts: on the phone, in js/prompt.js and js/engine.js.
 - News: public RSS feeds, read through rss2json.com (free tier).
 - Rooms and reading list: saved in the browser on that phone only.
