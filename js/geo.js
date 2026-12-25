@@ -280,7 +280,7 @@ export class RoomFit {
     const shape = x => Math.hypot(CAL.floor, CAL.wall * x.wall, CAL.drift * x.drift, CAL.misfit * feat.misfit, CAL.nofloor * (1 - okShare));
     const scale = this.tapes.length ? .001 : f.sd * CAL.scale, out = { scale, sides, feat };
     // a wide opening nobody has answered about yet: that length could end at it
-    const gaps = this.openSpaces(f), doubt = n => gaps.filter(o => (o.k % 2 === 1) === (n === 'W')).reduce((m, o) => Math.max(m, (d[o.k] - o.at) / (n === 'W' ? d[1] + d[3] : d[0] + d[2])), 0) / 2;
+    const gaps = this.openSpaces(f), doubt = n => gaps.filter(o => (o.k % 2 === 1) === (n === 'W')).reduce((m, o) => { const cut = d[o.k] - o.at, ext = n === 'W' ? d[1] + d[3] : d[0] + d[2]; return Math.max(m, cut / Math.max(.5, ext - cut)); }, 0) / 2;
     for (const [n, x] of [['W', W], ['L', L]]) {
       const other = n === 'W' ? 'L' : 'W';
       // a taped length is as good as the tape; with one tape the other length rests on the shape alone
