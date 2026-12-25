@@ -18,15 +18,15 @@ const SIDE_KIND = [['house', set([0, 1, 14, 25, 8, 58])], ['fence', set([32])], 
 
 // What share of one picture each clue takes.
 export function viewStats({ cls, gw, gh }) {
-  const n = gw * gh, half = (gh >> 1) * gw; let sky = 0, ceil = 0, ground = 0, green = 0, pane = 0, inside = 0, built = 0, hard = 0, soft = 0;
+  const n = gw * gh, half = (gh >> 1) * gw, feet = (gh - (gh >> 2)) * gw; let sky = 0, ceil = 0, ground = 0, green = 0, pane = 0, inside = 0, built = 0, hard = 0, soft = 0;
   for (let i = 0; i < n; i++) {
     const k = cls[i];
     if (k === SKY) sky++; else if (k === PANE) pane++; else if (INSIDE.has(k)) inside++;
     if (GREEN.has(k)) green++; if (BUILT.has(k)) built++;
     if (i < half) { if (k === CEILING) ceil++; continue; }
-    if (OPEN_AIR.has(k)) ground++; if (HARD.has(k)) hard++; else if (SOFT.has(k)) soft++;
+    if (OPEN_AIR.has(k)) ground++; if (i < feet) continue; if (HARD.has(k)) hard++; else if (SOFT.has(k)) soft++;
   }
-  return { sky: sky / n, ceil: ceil / half, ground: ground / (n - half), green: green / n, pane: pane / n, inside: inside / n, built: built / n, hard: hard / (n - half), soft: soft / (n - half) };
+  return { sky: sky / n, ceil: ceil / half, ground: ground / (n - half), green: green / n, pane: pane / n, inside: inside / n, built: built / n, hard: hard / (n - feet), soft: soft / (n - feet) };
 }
 // Indoors or outdoors, from all the views together. Fences, railings and the outsides of houses count for outdoors. Windows also show sky and trees, so outdoors needs open air in
 // many directions and no ceiling, and big areas of window glass or indoor furniture count against it.
@@ -91,6 +91,7 @@ export class Place {
   // A newly labelled grid: remember its clues and hand back the grid to measure from.
   see(grid) {
     this.views.push(viewStats(grid)); this.info = decide(this.views);
+    // what is at your feet says what you stand on: seen further off, a lawn beyond a balcony rail is not floor
     const hard = this.views.reduce((s, v) => s + v.hard, 0), soft = this.views.reduce((s, v) => s + v.soft, 0);
     this.mode = !this.info.outdoor ? null : hard > soft * .8 ? 'paved' : 'yard';
     const out = relabel(grid, this.mode); out.orig = grid; out.mode = this.mode; return out;
