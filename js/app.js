@@ -389,7 +389,7 @@ function cameraOn() {
   startEye(); goLive(motion);
 }
 async function goLive(motion) {
-  const me = sc = { pose: null, log: [], speed: 0, st: { tracks: [], around: 0, dark: 0, sd: 1 }, n: 0, held: null, shots: new Shots() };
+  const me = sc = { pose: null, log: [], speed: 0, st: { tracks: [], around: 0, dark: 0, sd: 1 }, n: 0, held: null, born: Date.now(), shots: new Shots() };
   scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" hidden aria-hidden="true"></div></div><div class="lbot"></div></div>`;
   if (!scanner.open) scanner.showModal(); paint();
   me.brain = new Worker(new URL('./brain.js', import.meta.url), { type: 'module' }); me.brain.onmessage = e => onBrain(me, e.data); me.brain.onerror = e => { log('scan maths did not start: ' + e.message); if (sc === me) { me.broke = true; paint(); } };
@@ -476,7 +476,7 @@ function drawMap() { const m = $('.map', scanner), r = sc.st.room; if (!m || !r)
 function cone() { const g = $('.map .me', scanner), p = sc.st.stand; if (g && sc.pose && p) g.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${(heading(sc.pose) - sc.st.turn) * 57.2958})`); }
 function hint() {
   const h = $('.hint', scanner); if (!h || !sc) return; let s; const a = sc.st.around, full = a > .93; if (full) sc.fullAt ||= performance.now();
-  if (sc.camErr) s = 'The camera is blocked.'; else if (sc.noMotion) s = 'Motion sensors are blocked.'; else if (eye.state !== 'ok') s = 'Getting ready…';
+  if (sc.camErr) s = 'The camera is blocked.'; else if (sc.noMotion) s = 'Motion sensors are blocked.'; else if (eye.state === 'fail') s = 'The scanner could not start.'; else if (eye.state !== 'ok') s = 'Getting ready…';
   else if (sc.broke) s = 'The scanner could not start.';
   else if (sc.req) s = sc.req.text;
   else if (sc.st.ask && (full || sc.st.ask.id === 'light')) s = sc.st.ask.text;
@@ -514,7 +514,7 @@ function autoPlan(r) {
 }
 // Camera off: finish the measurements, build the plan and work out better layouts, with nothing left to press.
 async function cameraOff() {
-  const me = sc; stopLive(); mark('building'); waiting('Scan stopped. Working out the room’s shape, size and furniture…');
+  const me = sc, brief = Date.now() - me.born < 8000; stopLive(); mark('building'); waiting('Scan stopped. Working out the room’s shape, size and furniture…'); // brief: stopped at once, not a slow phone
   if (me.req) { me.brain.postMessage({ type: 'did', req: me.req }); me.req = null; }
   let got = await work(me, { type: 'finish' }); got = got.f ? got : me.good || got;
   // the check round: a few questions, with the camera coming back on when the app needs to see more
@@ -527,10 +527,10 @@ async function cameraOff() {
   if (sc !== me) return; const { f, part, out, targets, openings, lens, sure, unc, place, frames = 0, floor = 0 } = got;
   log(`camera off: ${frames} views measured, ${floor} showed floor, ${Math.round(part * 100)}% of the turn` + (f ? `, room ${f.W} x ${f.L} in${f.cuts.length ? `, ${f.cuts.length} cut-out` : ''}, ${out.items.length} pieces, ${out.clutter?.length || 0} clutter patches` : ', no room') + (eye?.ms ? `, ${Math.round(eye.ms)} ms a picture` : ''));
   if (!f || part < .2) { closeScan(); tab = 'room'; res = null;
-    notice = place?.questions[0]?.id === 'light' ? place.questions[0].text : frames < 3 ? `The scanner only measured ${frames} view${frames === 1 ? '' : 's'}${eye?.mode === 'full' ? '. This phone may be too slow for Full detail, so switch to Light under Scanner details' : ', so it never got going. Hold still for a second at the start, then turn slowly'}.` : floor < 3 ? 'The scanner rarely saw the floor, which it measures from. Hold the phone at chest height, tilt it down a little, and turn on more lights.' : 'That was too short to measure the room. Turn the camera on again and turn around slowly, all the way round, with some floor in view.';
+    notice = place?.questions[0]?.id === 'light' ? place.questions[0].text : frames < 3 && !brief ? `The scanner only measured ${frames} view${frames === 1 ? '' : 's'}${eye?.mode === 'full' ? '. This phone may be too slow for Full detail, so switch to Light under Scanner details' : ', so it never got going. Hold still for a second at the start, then turn slowly'}.` : floor < 3 && !brief ? 'The scanner rarely saw the floor, which it measures from. Hold the phone at chest height, tilt it down a little, and turn on more lights.' : 'That was too short to measure the room. Turn the camera on again and turn around slowly, all the way round, with some floor in view.';
     return render(); }
   if (sure) db.lens = db.lens ? db.lens * .6 + lens * .4 : lens; if (f.sd < .06) db.phone = { h: f.camH, sd: Math.max(.035, Math.hypot(f.sd, .03)) }; // remembered, so the next scan starts better informed
-  const r = newRoom({ W: f.W, L: f.L, cuts: f.cuts, poly: f.poly || null, ...openings, small: out.small, clutter: out.clutter || [], items: [], scan: { W: f.W, L: f.L, h: f.camH }, ...(place?.outdoor ? { outdoor: true, edges: place.edges } : {}) }); if (out.items.length) r.items = await settle(r, out.items); r.kind = roomKind(r.items); r.name = nameRoom(r.items, r.kind); const off = unc ? Math.ceil(2 * Math.max(unc.W, unc.L) * 100) : 0; r.check = f.guessed || (floor < frames * .3 ? 1 : 0) || (off > 12 ? 1 : 0);
+  const r = newRoom({ W: f.W, L: f.L, cuts: f.cuts, poly: f.poly || null, ...openings, small: out.small, clutter: out.clutter || [], items: [], scan: { W: f.W, L: f.L, h: f.camH }, ...(place?.outdoor ? { outdoor: true, edges: place.edges } : {}) }); if (out.items.length) r.items = await settle(r, out.items); r.kind = roomKind(r.items); r.name = nameRoom(r.items, r.kind); const off = unc ? Math.ceil(2 * Math.max(unc.W, unc.L) * 100) : 0; r.check = f.taped?.W && f.taped?.L ? 0 : f.guessed || (floor < frames * .3 ? 1 : 0) || (off > 12 ? 1 : 0); // both lengths taped: nothing left to doubt
   if (place?.outdoor) { r.kind = outdoorKind(place, r.W, r.L); r.name = nameRoom(r.items, r.kind); }
   db.rooms.push(r); db.cur = r.id; save(); closeScan(); tab = 'room'; res = null; ask = askErr = '';
   if (r.check) notice = f.guessed ? `${f.guessed > 1 ? `${f.guessed} walls were` : 'One wall was'} hidden behind furniture or never in view, so the size is a best guess. Check it under Correct something, or scan again tilting the phone down so the floor along every wall shows.` : 'The scan was shaky or saw little floor, so the size may be off by more than usual. Check one wall with a tape measure under Correct something; the app learns from it.';
@@ -660,7 +660,7 @@ view.addEventListener('click', e => {
   if (d.do) act[d.do]?.();
   else if (d.cl !== undefined) clutterSheet(+d.cl);
   else if (d.names) offer?.ok(d.names === 'yes');
-  else if (d.say !== undefined) { answer(db, room(), +d.say, d.name); save(); renamed(true); }
+  else if (d.say !== undefined) { const named = answer(db, room(), +d.say, d.name); save(); named ? renamed(true) : render(); }
   else if (d.other !== undefined) otherSheet(+d.other);
   else if (d.ex) { const q = $('#q'); ask = q.value.trim() ? q.value.trim().replace(/[,.]?$/, ', ') + d.ex.toLowerCase() : d.ex; q.value = ask; }
   else if (d.drop) { const p = res.plan, c = chips(p)[d.drop]; if (c.key === 'goals') delete p.goals[c.val]; else if (c.key === 'lockAll') p.lockAll = false; else p[c.key] = p[c.key].filter(v => v !== c.val); if (Object.keys(p.goals).length || p.remove.length || p.add.length || p.near.length) go(p); else act.back(); }

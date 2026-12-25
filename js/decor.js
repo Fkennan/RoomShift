@@ -69,7 +69,7 @@ export function advice(room) {
     out.push({ t: room.windows.length > 1 ? `Curtains, window ${i + 1}` : 'Curtains', n: `${ft(rod)} rod, ${panels} panels 50 in wide, ${len} in long`, why: `Rod 8 to 12 in past each side of the ${ft(w.width)} window and 4 to 6 in below the ceiling makes the window look bigger. Panels together should be about twice the rod.` });
   }
   // art
-  const anchor = sofa || bed || find('dresser', 'tv', 'side', 'bench')[0];
+  const anchor = sofa || bed || find('dresser', 'side', 'bench').find(i => i.w >= 24); // nothing narrow, and never over a TV
   if (anchor) { const a = Math.round(anchor.w * .66), lo = Math.round(anchor.w * .57), hi = Math.round(anchor.w * .75); out.push({ t: `Art over the ${anchor.name.toLowerCase()}`, n: `${ft(lo)} to ${ft(hi)} wide, about ${ft(a)}`, why: `Two thirds of the piece below it. Hang the bottom edge 8 to 10 in above it (${ft(anchor.h + 9)} from the floor).` }); }
   else out.push({ t: 'Art on an open wall', n: 'Center at 57 in from the floor', why: 'Gallery height: the middle of the art, or of a group of frames, at eye level.' });
   // lighting

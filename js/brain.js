@@ -20,7 +20,7 @@ function state() {
   const here = report(s); base.outdoor = here.outdoor; const poor = here.questions.find(q => q.id === 'light' || q.id === 'blurry') || null;
   base.seen = [...cnt].filter(([, v]) => v >= 12).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k]) => k);
   // what to ask while filming; worked out now and then, not for every view
-  if (s.fit.frames.length % 6 === 0) s.hinted = s.ask(true); base.ask = poor ? { ...poor, id: 'light' } : s.hinted || null; if (f) { base.room = { W: f.W, L: f.L, cuts: f.cuts || [], ...s.fit.openings(), items: out.items, clutter: out.clutter }; base.stand = dot(s.fit.place(s.here)); } return base;
+  if (s.fit.frames.length % 6 === 0) s.hinted = s.ask(true); base.ask = poor ? { ...poor, id: 'light', text: poor.text.replace(', then scan again', '') } : s.hinted || null; if (f) { base.room = { W: f.W, L: f.L, cuts: f.cuts || [], ...s.fit.openings(), items: out.items, clutter: out.clutter }; base.stand = dot(s.fit.place(s.here)); } return base;
 }
 function done() {
   const part = s.around, f = s.finish(), frames = s.fit.frames.length, floor = s.fit.frames.filter(r => r.ok).length, unc = f && s.fit.uncertainty(f);
