@@ -17,6 +17,7 @@ const wq = (a, f) => { a = a.sort((x, y) => x[0] - y[0]); let t = 0; for (const 
 
 // How much each kind of evidence counts toward the stated uncertainty. Set from simulated scans (tests/guided.mjs),
 // so it is only as good as the simulator until checked against real rooms.
+export const FIT = { step: .008, loop: .03 }; // the least a step, or a match between two far-apart views, is ever wrong by
 export const CAL = { floor: .006, wall: 1, drift: .1, misfit: .05, nofloor: .1, scale: .75 };
 export class RoomFit {
   // known: what earlier scans taught about how high this person holds the phone, { h, sd } in inches
@@ -27,7 +28,7 @@ export class RoomFit {
   add(g, pose, W, H, move, walking) {
     const head = Math.atan2(pose.fwd[0], pose.fwd[1]), p = this.frames[this.frames.length - 1], fr = { g, pose, W, H, head, pos: [0, 0], s: 1 };
     // lost track: assume the phone swung round the person
-    if (p) { const a = [ARM * (Math.sin(head) - Math.sin(p.head)), ARM * (Math.cos(head) - Math.cos(p.head))]; fr.move = move && !move.gap ? { x: move.t[0], y: move.t[1], s: move.s } : { x: a[0], y: a[1], s: Math.max(move?.s || 0, walking ? .3 : .1) }; fr.pos = [p.pos[0] + fr.move.x, p.pos[1] + fr.move.y]; }
+    if (p) { const a = [ARM * (Math.sin(head) - Math.sin(p.head)), ARM * (Math.cos(head) - Math.cos(p.head))]; fr.move = move ? { x: move.t[0], y: move.t[1], s: move.s, C: move.C } : { x: a[0], y: a[1], s: walking ? .3 : .1 }; fr.pos = [p.pos[0] + fr.move.x, p.pos[1] + fr.move.y]; }
     this.prep(fr); this.frames.push(fr); return fr;
   }
   // A frame is a grid of labels from the segmentation model. Walking up each column of the grid from the bottom: where
@@ -178,7 +179,9 @@ export class RoomFit {
   // Room and path together, for one direction of the walls. Along each axis every unknown enters linearly.
   joint(f, th, rounds, firm = 1) {
     const F = this.frames, n = F.length, s = Math.sin(th), c = Math.cos(th), P = F.map(r => [r.pos[0] * s + r.pos[1] * c, r.pos[0] * c - r.pos[1] * s]), V = F.map(r => r.pts.map(p => [p.x * s + p.y * c, p.x * c - p.y * s, p.base])), sc = F.map(r => r.s); let d = [...f.d], cost = 0;
-    const M = F.map(r => r.move ? [r.move.x * s + r.move.y * c, r.move.x * c - r.move.y * s, r.move.s * firm] : null);
+    // a measured step in the room's axes, with how sure it is in every direction (inverse covariance)
+    const inv2 = (m, least, k = 1) => { const [xx, xy, yy] = m.C || [m.s ** 2, 0, m.s ** 2], q = least ** 2, a = (xx * s * s + 2 * xy * s * c + yy * c * c) * k + q, b = (xx * c * c - 2 * xy * s * c + yy * s * s) * k + q, d = ((xx - yy) * s * c + xy * (c * c - s * s)) * k, D = a * b - d * d; return [b / D, -d / D, a / D]; };
+    const M = F.map(r => { const m = r.move; return m ? [m.x * s + m.y * c, m.x * c - m.y * s, ...inv2(m, FIT.step, firm ** 2)] : null; });
     for (let it = 0; it < rounds; it++) {
       const eq = [[], []]; cost = 0;
       for (let i = 0; i < n; i++) {
@@ -192,17 +195,17 @@ export class RoomFit {
         }
         if (off.length) sc[i] = Math.exp(Math.max(-.3, Math.min(.3, off.reduce((a, b) => a + b, 0) / off.length)) * (F[i].sure ? .3 : .6)); // a frame whose depth runs long or short overall
       }
-      for (let ax = 0; ax < 2; ax++) { // unknowns: position of frames 1..n-1, then the two walls on this axis
-        const N = n + 1, A = Array.from({ length: N }, () => new Float64Array(N)), b = new Float64Array(N), ix = i => i - 1;
-        const put = (T, y, w) => { for (const [i, k] of T) { b[i] += w * k * y; for (const [j, l] of T) A[i][j] += w * k * l; } };
-        for (let i = 1; i < n; i++) { const m = M[i], e = P[i][ax] - P[i - 1][ax] - m[ax], z = Math.abs(e) / m[2], w = Math.min(1, 3 / Math.max(z, 1e-9)) / m[2] ** 2; put(i > 1 ? [[ix(i), 1], [ix(i - 1), -1]] : [[ix(i), 1]], m[ax], w); cost += z < 3 ? z * z / 6.25 : (6 * z - 9) / 6.25; } // firm: a measured step is not bent to suit the walls
-        for (const [i, hi, v, w] of eq[ax]) put(i ? [[N - 2 + hi, 1], [ix(i), -1]] : [[N - 2 + hi, 1]], v, w);
-        const now = [d[ax], -d[ax + 2]]; for (let k = 0; k < 2; k++) put([[N - 2 + k, 1]], now[k], .05); for (let i = 0; i < N; i++) A[i][i] += 1e-6;
-        for (const l of this.loops || []) { // the same view seen twice: the two places are this far apart
-          const m = ax ? l.x * c - l.y * s : l.x * s + l.y * c, e = P[l.j][ax] - P[l.i][ax] - m, z = Math.abs(e) / l.s, w = 1 / (l.s * l.s * (1 + (z / 3) ** 2)); if (l.j < n) put(l.i ? [[ix(l.j), 1], [ix(l.i), -1]] : [[ix(l.j), 1]], m, w);
-        }
-        const x = chol(A, b); for (let i = 1; i < n; i++) P[i][ax] = x[ix(i)]; if (x[N - 2] - x[N - 1] > .6) { d[ax] = x[N - 2]; d[ax + 2] = -x[N - 1]; }
-      }
+      // unknowns: both coordinates of views 1..n-1, then the four walls. Everything is solved together.
+      const N = 2 * n + 2, A = Array.from({ length: N }, () => new Float64Array(N)), b = new Float64Array(N), ix = (i, ax) => 2 * (i - 1) + ax, wall = (hi, ax) => N - 4 + 2 * hi + ax;
+      const put = (T, y, w) => { for (const [i, k] of T) { b[i] += w * k * y; for (const [j, l] of T) A[i][j] += w * k * l; } };
+      const link = (i, j, m, Wxx, Wxy, Wyy) => { // the step from view i to view j is m
+        for (const [a, b2, w] of [[0, 0, Wxx], [0, 1, Wxy], [1, 0, Wxy], [1, 1, Wyy]]) for (const [u, su] of i ? [[j, 1], [i, -1]] : [[j, 1]]) { b[ix(u, a)] += su * w * m[b2]; for (const [v, sv] of i ? [[j, 1], [i, -1]] : [[j, 1]]) A[ix(u, a)][ix(v, b2)] += su * sv * w; } };
+      for (let i = 1; i < n; i++) { const [mx, my, a, d2, c2] = M[i], ex = P[i][0] - P[i - 1][0] - mx, ey = P[i][1] - P[i - 1][1] - my, z = Math.sqrt(Math.max(0, a * ex * ex + 2 * d2 * ex * ey + c2 * ey * ey)), w = Math.min(1, 3 / Math.max(z, 1e-9)); link(i - 1, i, [mx, my], a * w, d2 * w, c2 * w); cost += z < 3 ? z * z / 6.25 : (6 * z - 9) / 6.25; } // firm: a measured step is not bent to suit the walls
+      for (const l of this.loops || []) if (l.j < n) { // the same view seen twice: the two places are this far apart
+        const m = [l.x * s + l.y * c, l.x * c - l.y * s, ...inv2(l, FIT.loop)], ex = P[l.j][0] - P[l.i][0] - m[0], ey = P[l.j][1] - P[l.i][1] - m[1], w = 1 / (1 + (m[2] * ex * ex + 2 * m[3] * ex * ey + m[4] * ey * ey) / 9); link(l.i, l.j, m, m[2] * w, m[3] * w, m[4] * w); }
+      for (let ax = 0; ax < 2; ax++) { for (const [i, hi, v, w] of eq[ax]) put(i ? [[wall(+hi, ax), 1], [ix(i, ax), -1]] : [[wall(+hi, ax), 1]], v, w); put([[wall(0, ax), 1]], d[ax], .05); put([[wall(1, ax), 1]], -d[ax + 2], .05); }
+      for (let i = 0; i < N; i++) A[i][i] += 1e-6; const x = chol(A, b); for (let i = 1; i < n; i++) P[i] = [x[ix(i, 0)], x[ix(i, 1)]];
+      for (let ax = 0; ax < 2; ax++) if (x[wall(0, ax)] - x[wall(1, ax)] > .6) { d[ax] = x[wall(0, ax)]; d[ax + 2] = -x[wall(1, ax)]; }
     }
     return { th, d, cost, P, sc };
   }
@@ -432,4 +435,10 @@ export function fill(inv, gw, gh) {
   const n = gw * gh; for (let pass = 0; pass < gw + gh; pass++) { let left = 0; const src = inv.slice(); for (let i = 0; i < n; i++) { if (src[i]) continue; const x = i % gw; let t = 0, m = 0; for (const j of [x > 0 ? i - 1 : -1, x < gw - 1 ? i + 1 : -1, i - gw, i + gw]) if (j >= 0 && j < n && src[j]) { t += src[j]; m++; } if (m) inv[i] = t / m; else left++; } if (!left || left === n) break; }
   return inv;
 }
-function chol(A, b) { const n = b.length, x = Float64Array.from(b); for (let i = 0; i < n; i++) { const R = A[i]; for (let j = 0; j <= i; j++) { let s = R[j]; const Q = A[j]; for (let k = 0; k < j; k++) s -= R[k] * Q[k]; R[j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / Q[j]; } } for (let i = 0; i < n; i++) { let s = x[i]; for (let k = 0; k < i; k++) s -= A[i][k] * x[k]; x[i] = s / A[i][i]; } for (let i = n - 1; i >= 0; i--) { let s = x[i]; for (let k = i + 1; k < n; k++) s -= A[k][i] * x[k]; x[i] = s / A[i][i]; } return x; }
+// Solves A x = b for a symmetric matrix that is empty far from its diagonal except in its last rows: leading zeros are skipped.
+function chol(A, b) {
+  const n = b.length, x = Float64Array.from(b), f = new Int32Array(n);
+  for (let i = 0; i < n; i++) { const R = A[i]; let k0 = 0; while (k0 < i && !R[k0]) k0++; f[i] = k0; for (let j = k0; j <= i; j++) { let s = R[j]; const Q = A[j]; for (let k = Math.max(k0, f[j]); k < j; k++) s -= R[k] * Q[k]; R[j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / Q[j]; } }
+  for (let i = 0; i < n; i++) { let s = x[i]; for (let k = f[i]; k < i; k++) s -= A[i][k] * x[k]; x[i] = s / A[i][i]; }
+  for (let i = n - 1; i >= 0; i--) { x[i] /= A[i][i]; for (let k = f[i]; k < i; k++) x[k] -= A[i][k] * x[i]; } return x;
+}

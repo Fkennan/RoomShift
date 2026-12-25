@@ -7,23 +7,22 @@ import { outline, outsideRects } from './outline.js';
 import { rect } from './engine.js';
 import { next, believable } from './coach.js';
 import { Place } from './place.js';
-// Nobody walks faster than this while filming a room (phone heights per second), and the app looks about ten times a second.
-const PACE = 1.1, TICK = .1;
+const STAY = { t: [0, 0, 0], C: [0, 0, 0], s: 0, n: 0 }; // the same moment as the key view
 const turn = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.fwd.reduce((s, v, i) => s + v * b.fwd[i], 0)))) * 57.3;
 export class Scan {
   constructor({ height, lens } = {}) { this.path = new Path(lens); this.fit = new RoomFit(height); this.things = new Things(); this.rec = null; this.pend = []; this.walking = true; this.dark = 0; this.at = 0; this.limit = 160; this.round = 0; this.loops = []; this.tried = new Set(); this.fit.loops = this.loops; this.asked = []; this.result = null; this.place = new Place(); }
-  see(gray, w, h, pose) { this.gray = [gray, w, h]; this.pose = pose; this.at++; const k = this.path.key; if (!k) return; this.rec = this.path.step(gray, w, h, pose); if (this.rec) this.rec.at = this.at;
-    if (turn(pose, k.pose) > 7 || this.path.alive < .6) { const rec = this.rec, n = this.path.begin(gray, w, h, pose); n.before = rec; n.relay = true; n.at = this.at; this.rec = { key: n, pose, pts: [], at: this.at }; } } // fresh points between measurements
+  see(gray, w, h, pose) { this.gray = [gray, w, h]; this.pose = pose; this.at++; const k = this.path.key; if (!k) return; this.rec = this.path.step(gray, w, h, pose); if (this.rec) { this.rec.at = this.at; this.rec.dt = this.at - k.at; }
+    if (turn(pose, k.pose) > 7 || this.path.alive < .6) { const rec = this.rec, n = this.path.begin(gray, w, h, pose); n.before = rec; n.relay = true; n.at = this.at; this.rec = { key: n, pose, pts: [], at: this.at, dt: 0 }; } } // fresh points between measurements
   // Worth labelling now? When the view has turned or the phone has moved since the last labelled view. Holding still
   // costs nothing: the model rests.
   get due() {
     const k = this.main; if (!k || this.renew) return true; if (this.pend.length || this.fit.frames.length >= this.limit) return false;
-    if (turn(this.pose, k.pose) > 8) return true; const m = Scan.since(this.rec); if (m && !m.gap && Math.hypot(m.t[0], m.t[1]) > .22) return true;
+    if (turn(this.pose, k.pose) > 8) return true; const m = Scan.since(this.rec); if (m && Math.hypot(m.t[0], m.t[1]) > .22) return true;
     return this.at - k.at > 25 && turn(this.pose, k.pose) > 3; // a slow drift still adds a view now and then
   }
   take() {
     if (!this.due) return null; this.place.light(this.gray[0]); const rec = this.rec, key = this.path.begin(...this.gray, this.pose); key.before = rec; key.walking = this.walking; key.at = this.at; key.img = Uint8Array.from(this.gray[0]); key.round = this.round;
-    this.rec = { key, pose: this.pose, pts: [], at: this.at }; this.main = key; this.renew = false; this.pend.push(key); return { kind: 'measure', key, pose: this.pose };
+    this.rec = { key, pose: this.pose, pts: [], at: this.at, dt: 0 }; this.main = key; this.renew = false; this.pend.push(key); return { kind: 'measure', key, pose: this.pose };
   }
   drop(job) { if (job?.kind === 'measure') { this.pend = this.pend.filter(k => k !== job.key); this.renew = true; job.key.lost = true; } }
   measured(job, grid, W, H) {
@@ -42,26 +41,21 @@ export class Scan {
   // Movement since the last measured view, added up over any views in between. null when the trail is broken.
   static since(rec, learn) {
     if (!rec) return null; const k = rec.key; if (!k.fr) { if (!k.before) return null; if (k.sum === undefined) { const s = Scan.since(k.before, learn); if (!s && !Scan.root(k.before)) return null; k.sum = s; } if (k.sum === null) return null; k.depth ||= Path.borrow(k); }
-    if (rec.mv === undefined) rec.mv = !rec.pts.length ? { t: [0, 0, 0], s: rec.pose === k.pose ? 0 : .14 } : Path.moved(rec, learn) || { t: [0, 0, 0], s: .14, gap: 1 }; // a short gap: position unknown to about a foot
-    // a move faster than anyone walks is a wrong match
-    const m = rec.mv; if (!m.gap && rec.at > k.at && Math.hypot(m.t[0], m.t[1]) > .15 + PACE * TICK * (rec.at - k.at)) { m.t = [0, 0, 0]; m.s = .14; m.gap = 1; }
-    if (k.fr) return m; return { t: [m.t[0] + k.sum.t[0], m.t[1] + k.sum.t[1], 0], gap: m.gap || k.sum.gap, s: m.gap || k.sum.gap ? Math.min(.3, m.s + k.sum.s) : Math.hypot(m.s, k.sum.s) };
+    if (rec.mv === undefined) rec.mv = rec.pts.length || rec.dt ? Path.moved(rec, learn) || STAY : STAY;
+    const m = rec.mv; if (k.fr) return m; const C = m.C.map((v, i) => v + k.sum.C[i]); return { t: [m.t[0] + k.sum.t[0], m.t[1] + k.sum.t[1], 0], C, s: Math.sqrt(Math.max(C[0], C[2])), n: Math.min(m.n, k.sum.n) };
   }
-  // Where the movement could not be followed while walking, the person most likely kept going as before.
+  // Picks up the trail again after the camera was paused.
   settle(fr) {
     const F = this.fit.frames, i = F.length - 1, key = fr.key; if (i < 1) return;
-    const before = Scan.since(key.before);
     if (key.round !== F[i - 1].key?.round) { // the camera was paused: find an earlier view like this one, else trust the walls
-      fr.move.s = 1.2; const hit = this.look(i); if (hit) { const a = F[hit.i].pos; fr.pos = [a[0] + hit.x, a[1] + hit.y]; fr.move.x = fr.pos[0] - F[i - 1].pos[0]; fr.move.y = fr.pos[1] - F[i - 1].pos[1]; this.loops.push(hit); } return;
+      fr.move.s = 1.2; fr.move.C = null; const hit = this.look(i); if (hit) { const a = F[hit.i].pos; fr.pos = [a[0] + hit.x, a[1] + hit.y]; fr.move.x = fr.pos[0] - F[i - 1].pos[0]; fr.move.y = fr.pos[1] - F[i - 1].pos[1]; this.loops.push(hit); } return;
     }
-    if (before && !before.gap) { fr.seen = true; return; } const a = F[i - 1], b = F[i - 2];
-    if (key.walking && a?.seen && b?.seen) { const x = (a.move.x + b.move.x) / 2, y = (a.move.y + b.move.y) / 2; if (Math.hypot(x, y) > .08) { fr.move.x = x; fr.move.y = y; fr.pos = [a.pos[0] + x, a.pos[1] + y]; } }
   }
   // Is view i the same scene as an earlier view? Returns how far the phone had moved between them.
   look(i) {
     const F = this.fit.frames, fr = F[i], cand = [];
     for (let j = 0; j < i - 7; j++) { const o = F[j]; if (!o.ok || !o.key?.img) continue; const t = turn(o.pose, fr.pose), far = Math.hypot(o.pos[0] - fr.pos[0], o.pos[1] - fr.pos[1]); if (t < 16 && far < 1.4) cand.push([t / 16 + far, j]); }
-    for (const [, j] of cand.sort((a, b) => a[0] - b[0]).slice(0, 3)) { const o = F[j], m = Path.match({ img: o.key.img, w: o.key.w, h: o.key.h, pose: o.key.pose, depth: o.key.depth }, fr.key); if (m) return { i: j, j: i, x: m.t[0], y: m.t[1], s: Math.max(.05, m.s) }; }
+    for (const [, j] of cand.sort((a, b) => a[0] - b[0]).slice(0, 3)) { const o = F[j], m = Path.match({ img: o.key.img, w: o.key.w, h: o.key.h, pose: o.key.pose, depth: o.key.depth }, fr.key); if (m) return { i: j, j: i, x: m.t[0], y: m.t[1], s: Math.max(.05, m.s), C: m.C }; }
     return null;
   }
   // Views seen again later tie the two ends of the walk together.
@@ -87,7 +81,7 @@ export class Scan {
     const F = this.fit.frames, seen = new Set();
     for (const fr of F) { fr.f = 0; this.fit.prep(fr); if (fr.key) { const d = this.fit.depthOf(fr); if (d) { fr.key.depth = d; fr.key.rough = fr.meas < fr.raw.length * .5; } } }
     for (const fr of F) { let r = fr.key?.before; while (r && !seen.has(r)) { seen.add(r); r.mv = undefined; const k = r.key; if (k.fr) break; k.sum = undefined; if (k.relay) k.depth = undefined; r = k.before; } }
-    for (const fr of F.slice(1)) { const m = fr.key && Scan.since(fr.key.before); if (m && !m.gap) fr.move = { x: m.t[0], y: m.t[1], s: m.s }; }
+    for (const fr of F.slice(1)) { const m = fr.key && Scan.since(fr.key.before); if (m) fr.move = { x: m.t[0], y: m.t[1], s: m.s, C: m.C }; }
   }
   finish() {
     if (this.fit.frames.filter(f => f.ok).length < 4) return null; this.sizes(); let f = this.fit.solve(true); if (!f) return null;
