@@ -79,13 +79,13 @@ function fakes() {
   };
 }
 
-const br = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const br = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const problems = [];
 async function open(name, spec, opts = {}) {
   const ctx = await br.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', serviceWorkers: 'block' });
   for (const f of fs.readdirSync(OUT)) if (f.startsWith(name + '-')) fs.rmSync(`${OUT}/${f}`);
-  await ctx.addInitScript(fakes); const pg = await ctx.newPage(); let n = 0;
-  pg.on('pageerror', e => problems.push(`${name}: pageerror ${e.message}`)); pg.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`${name}: console ${m.text()}`); });
+  await ctx.addInitScript(fakes); if (opts.front) await ctx.addInitScript(() => { window.TEST3D = 1; }); const pg = await ctx.newPage(); let n = 0;
+  pg.on('pageerror', e => problems.push(`${name}: pageerror ${e.message}`)); pg.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !/GL Driver/.test(m.text())) problems.push(`${name}: console ${m.text()}`); });
   const S = {
     pg, name,
     say: (...a) => console.log(`  [${name}]`, ...a),
@@ -140,7 +140,7 @@ async function open(name, spec, opts = {}) {
       return [...new Set(out)].slice(0, 6); }); for (const s of x) S.bad(`${label}: ${s}`); },
     end: async () => { await ctx.close(); },
   };
-  await pg.goto(BASE); await pg.waitForTimeout(500);
+  await pg.goto(BASE + (opts.front ? '' : '?flat')); await pg.waitForTimeout(500);
   if (opts.db) { await pg.evaluate(d => localStorage.setItem('roomshift.v1', JSON.stringify(d)), opts.db); await pg.reload(); await pg.waitForTimeout(500); }
   return S;
 }
@@ -156,6 +156,14 @@ async function scan(S, o = {}) {
 }
 
 const SCEN = {
+  // the 3D front: camera on the shelf, a scan, and the room that comes back
+  async front() {
+    const S = await open('front', { kind: 'bench', room: 'bedroom', mode: 'walk', seed: 1 }, { front: true }), pg = S.pg, up = () => pg.waitForSelector('#stage.up', { timeout: 120000 }), rest = () => pg.waitForFunction(() => front3d._.springs().every(s => s.x === s.to), null, { timeout: 120000 });
+    await up(); await rest(); await S.shot('shelf'); const sim = await S.build(), h = Math.round(sim.camH / .84); await pg.mouse.click(290, 520); await pg.waitForSelector('#h1'); await S.shot('height'); await pg.fill('#h1', `${Math.floor(h / 12)} ft ${h % 12} in`); await pg.click('#hgo');
+    await pg.waitForTimeout(900); await S.shot('through-the-lens'); await S.film(1, [.5]); if (await pg.evaluate(() => !!document.querySelector('#stage.up'))) S.bad('the 3D view kept its memory during the scan'); await pg.click('#scan .off'); await S.shot('working'); const typed = await S.answer({}); await up(); await pg.waitForFunction(() => front3d.state.at === 'room', null, { timeout: 60000 }); await S.shot('back'); await pg.waitForSelector('#hud [data-h=use], #toast.on', { timeout: 200000 }); await rest(); await pg.waitForTimeout(800); await S.shot('room'); await S.check(typed); await pg.click('#hud [data-h=now]'); await rest(); await S.shot('now'); await pg.click('#hud [data-h=panel]'); await S.shot('details'); if (!await pg.$('#view [data-names]')) S.bad('the names download was not offered'); await S.end();
+    // leaving a scan goes back to the shelf
+    const Q = await open('front2', { kind: 'bench', room: 'bedroom', mode: 'walk', seed: 1 }, { front: true, db: skipHeight }); await Q.pg.waitForSelector('#stage.up', { timeout: 120000 }); await Q.pg.waitForFunction(() => front3d._.springs().every(s => s.x === s.to), null, { timeout: 120000 }); await Q.build(); await Q.pg.mouse.click(290, 520); await Q.pg.waitForTimeout(2600); await Q.pg.keyboard.press('Escape'); await Q.pg.waitForSelector('#stage.up', { timeout: 120000 }); await Q.shot('left'); if (await Q.pg.evaluate(() => front3d.state.at) !== 'home') Q.bad('leaving a scan did not return to the shelf'); await Q.end();
+  },
   async main() {
     const S = await open('main', { kind: 'bench', room: 'bedroom', mode: 'walk', seed: 1 }); await S.shot('home'); await S.shot('home-full', true); await S.layout('home');
     const sim = await S.build(), h = Math.round(sim.camH / .84), typed = await scan(S, { height: `${Math.floor(h / 12)} ft ${h % 12} in`, typo: true }); await S.check(typed);

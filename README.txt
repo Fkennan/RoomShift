@@ -83,3 +83,14 @@ LIMITS
   Plain rectangles stay plain rectangles; a missing corner can still be added under Correct something.
 - It understands set goals (open floor, counters, storage, walking room, work, daylight, guests,
   sleep, TV) plus keep / remove / add / near. It is not a chatbot.
+
+
+THE 3D FRONT (version 15)
+The app opens on a shelf built into a wall of your room. Books open, the newspaper unfolds, the paint fan recolors the walls,
+the camera starts a scan, and the framed plan pulls back to your room in 3D, built from the saved scan.
+  js/shell.js      draws it and turns a saved room into walls, floor, doors, windows and furniture
+  js/app.js        "The 3D front" section connects it to the app; every older page opens as a panel over it
+  assets/3d        models and pictures with the lighting already worked out (made for this app in Blender)
+  vendor/three     three.js (MIT license)     fonts    Libre Caslon Text and Hanken Grotesk (SIL Open Font License)
+If 3D cannot start, or stops twice, the app uses the simple view. Add ?flat to the address to see it, or use the button under
+Scanner details. Tests: node tests/shell.mjs, node tests/e2e.mjs front

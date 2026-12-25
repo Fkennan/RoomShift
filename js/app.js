@@ -38,6 +38,8 @@ const MODES = { full: 'Full detail', lite: 'Light', tiny: 'Lightest' }, SIZE = {
 // If the page dies in the middle of a scan, the marker is still there next time, and the scanner steps down a level.
 const CRASH = 'roomshift.scanning', mark = on => { try { on ? localStorage.setItem(CRASH, JSON.stringify({ t: Date.now(), mode: mode(), stage: on })) : localStorage.removeItem(CRASH); } catch { /* private mode */ } };
 const room = () => db.rooms.find(r => r.id === db.cur) || db.rooms[0];
+// The 3D front (shelf and room) needs WebGL 2 and unzipping in the browser. It gives way to the simple view after two failed starts.
+const FRONT = 'roomshift.front'; let SHELL = !db.flat && !/[?&]flat/.test(location.search) && typeof DecompressionStream !== 'undefined' && !!(() => { try { const c = document.createElement('canvas'), g = c.getContext('webgl2'); g?.getExtension('WEBGL_lose_context')?.loseContext(); return g; } catch { return null; } })();
 let tab = 'room', res = null, sel = null, ask = '', askErr = '', run = 0, notice = '';
 try { const c = JSON.parse(localStorage.getItem(CRASH)); if (c && Date.now() - c.t < 2 * 864e5) { const down = { full: 'lite', lite: 'tiny' }[c.mode]; log(`last scan stopped unexpectedly while ${c.stage} (${c.mode})`); if (down) { db.mode = down; notice = `The last scan stopped before it finished, likely because the phone ran short of memory. Roomshift has switched to ${MODES[down]} mode, which uses less. Close other apps, then try again.`; } else notice = 'The last scan stopped before it finished, even in the lightest mode. Close other apps and restart the phone, then try again. You can also draw the room by hand under Correct something.'; save(); } localStorage.removeItem(CRASH); } catch { /* fine */ }
 const planPx = () => Math.min(innerWidth, 560) - 32;
@@ -67,6 +69,7 @@ const details = () => `<details class="fix"><summary>Scanner details</summary>
   <button class="btn quiet" data-do="guide" style="margin:4px 0 0 -8px">How to scan (tips for big rooms)</button>
   <p class="mute sm" style="margin:6px 0 10px">If scanning crashes or stalls, use a lighter setting. Light, the default on phones, works on smaller pictures. Lightest uses the smallest pictures and the least memory, and still measures the room the same way.</p>
   <div class="chips" role="group" aria-label="Scanner setting">${Object.entries(MODES).map(([k, v]) => `<button class="chip" data-mode="${k}" aria-pressed="${mode() === k}">${v}</button>`).join('')}</div>
+  <p style="margin:12px 0"><button class="btn" data-do="flat">${SHELL ? 'Use the simple view, without 3D' : 'Use the 3D view'}</button></p>
   <label class="fld" style="margin-top:12px"><span>Your height (optional). It sets the scale when the room gives no clue, like a ceiling or door.</span><input class="in" id="myh" inputmode="text" autocomplete="off" placeholder="5 ft 10 in or 178 cm" value="${db.me ? `${Math.floor(db.me / 12)} ft ${Math.round(db.me % 12)} in` : ''}"></label>
   ${db.log?.length ? `<pre class="log">${esc(db.log.slice(-15).join('\n'))}</pre><button class="btn quiet" data-do="copylog">Copy these details</button>` : '<p class="mute sm">Nothing logged yet.</p>'}</details>`;
 const note = () => notice ? `<p class="note" role="status">${esc(notice)}</p>` : '';
@@ -154,12 +157,12 @@ async function go(plan) {
   const me = ++run, r = room(); res = { plan, busy: 'Measuring the room' }; render(); scrollTo(0, 0);
   try {
     const out = await layouts(r, plan, s => { if (me === run && $('#step')) $('#step').textContent = s; });
-    if (me !== run) return; res = { plan, ...out, i: 0, show: 'before' }; render();
+    if (me !== run) return; if (SHELL && !panel && !out.options.length) { res = null; render(); toast('This layout is already about as good as these pieces allow. Ask for something specific under Details.'); return; } res = { plan, ...out, i: 0, show: 'before' }; render();
     if (res.options.length) setTimeout(() => { if (me === run) show('after'); }, 500);
   } catch (e) { console.error(e); if (me === run) { res = null; askErr = 'The planner stopped on this room. Check that every piece has a sensible size, then try again.'; render(); } }
 }
 function show(which) {
-  if (!res?.options) return; res.show = which; const r = room(), o = res.options[res.i], svg = $('#stagep svg'); if (!svg) return;
+  if (!res?.options) return; res.show = which; sync(); const r = room(), o = res.options[res.i], svg = $('#stagep svg'); if (!svg) return;
   slide(svg, r, which === 'after' ? o.items : r.items, { px: planPx(), clear: which === 'after' ? o.metrics.clear : res.before.clear, marks: which === 'after' ? new Set(o.moves.map(m => m.id)) : null });
   $$('[data-show]').forEach(b => b.setAttribute('aria-pressed', b.dataset.show === which));
 }
@@ -171,6 +174,7 @@ function submit(text) {
 
 /* dragging on the plan */
 let drag = null;
+const stick = (r, it) => { const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; if (it.x - hw < 5) it.x = hw; if (r.W - it.x - hw < 5) it.x = r.W - hw; if (it.y - hd < 5) it.y = hd; if (r.L - it.y - hd < 5) it.y = r.L - hd; }; // to walls
 const toPlan = (svg, e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
 view.addEventListener('pointerdown', e => {
   const svg = e.target.closest?.('svg.edit'), g = e.target.closest?.('.it,.op,.cut,.cl'); if (!svg || !g || (e.button ?? 0) > 0) return;
@@ -183,8 +187,7 @@ view.addEventListener('pointermove', e => {
   if (drag.g.dataset.cut || drag.g.dataset.cl !== undefined) return; drag.moved = true; const r = room(), p = toPlan(drag.svg, e), it = drag.it;
   if (it) {
     it.x = p.x + drag.ox; it.y = p.y + drag.oy; keepIn(r, it);
-    const hw = (it.r % 2 ? it.d : it.w) / 2, hd = (it.r % 2 ? it.w : it.d) / 2; // stick to walls
-    if (it.x - hw < 5) it.x = hw; if (r.W - it.x - hw < 5) it.x = r.W - hw; if (it.y - hd < 5) it.y = hd; if (r.L - it.y - hd < 5) it.y = r.L - hd;
+    stick(r, it);
     drag.g.style.transform = `translate(${it.x}px,${it.y}px)`;
   } else {
     const [k, i] = drag.g.dataset.op.split(':'), o = r[k + 's'][i], d = [p.y, r.W - p.x, r.L - p.y, p.x]; o.wall = d.indexOf(Math.min(...d));
@@ -389,6 +392,7 @@ function heightSheet() {
   $('#hguide', sheet).onclick = () => { const v = $('#h1', sheet).value; guideSheet(() => { heightSheet(); $('#h1', sheet).value = v; }); };
 }
 function cameraOn() {
+  toEye();
   stopNaming(); offer = null; mark('starting'); log(`camera on (${mode()})`);
   // iPhone only shows the motion prompt straight after a tap, so ask before anything else
   const motion = typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission ? DeviceOrientationEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
@@ -510,7 +514,7 @@ function paint() {
 }
 function stopLive() { if (!sc) return; sc.done = true; cancelAnimationFrame(sc.raf); sc.stream?.getTracks().forEach(t => t.stop()); sc.lock?.release?.().catch(() => {}); if (eye) eye.on = null; }
 // The motion listener stays on through the check round: iPhones restart the compass angle from a new zero when it is taken off.
-function closeScan() { mark(false); stopLive(); removeEventListener('deviceorientation', onTurn); sc?.brain?.terminate(); sc = null; if (scanner.open) scanner.close(); scanner.innerHTML = ''; }
+function closeScan() { mark(false); stopLive(); removeEventListener('deviceorientation', onTurn); sc?.brain?.terminate(); sc = null; if (scanner.open) scanner.close(); scanner.innerHTML = ''; fromScan(); }
 const roomKind = it => guessRoom([...it.map(i => i.type), ...it.flatMap(i => (kindOf(i.kind)?.label || '').toLowerCase().split(/\s+/))])?.id || 'living-room';
 const nameRoom = (it, kind = roomKind(it)) => { const b = ROOM[kind]?.name || 'Room'; let n = b, k = 2; while (db.rooms.some(r => r.name === n)) n = `${b} ${k++}`; return n; };
 // What to improve when nobody has asked for anything in particular.
@@ -605,7 +609,7 @@ async function moreViews(req) {
 const quit = () => sc.good ? cameraOff() : closeScan();
 scanner.addEventListener('cancel', e => { e.preventDefault(); if (sc && !sc.done) quit(); });
 scanner.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || !sc) return; ({ off: () => eye.state === 'ok' ? cameraOff() : quit(), close: quit, cam: camera, reload: () => { startEye(); eye.on = onSeen; paint(); } })[b.dataset.s]?.(); });
-addEventListener('pagehide', () => mark(false)); // closed on purpose, not a crash
+addEventListener('pagehide', () => { mark(false); try { localStorage.removeItem(FRONT); } catch { /* fine */ } }); // closed on purpose, not a crash
 document.addEventListener('visibilitychange', () => { if (sc && !sc.done) mark(document.hidden ? false : 'scanning'); if (!document.hidden && sc && !sc.done) { if (sc.stream?.getTracks().some(t => t.readyState === 'ended')) camera(); else $('video', scanner)?.play?.().catch(() => {}); } });
 
 /* ---------- News ---------- */
@@ -645,12 +649,121 @@ function booksView() {
   dropIn = false; return html;
 }
 
+/* ---------- The 3D front: a shelf in the room, and the room itself ---------- */
+// js/shell.js draws it; everything it shows and every change it makes goes through here. The pages above still hold all the
+// tools and open as a panel over it. Where 3D cannot run, none of this starts and the pages are used on their own.
+const stage = $('#stage'), hud = $('#hud'), sayBox = $('#say'), root = document.documentElement;
+let front = null, at = 'home', panel = false, mounting = 0, fails = 0, said = '', spot = [0, 0], before = '', example = null;
+const SHELF = [
+  ['Declutter', 'Where to start when there is simply too much.', /^(The Life-Changing|Decluttering at|It.s All Too|Making Space|Spark Joy)/],
+  ['Systems', 'Bins, labels and places that stay tidy.', /^(The Home Edit|Real Life|Organizing Solutions|Remodelista)/],
+  ['Habits', 'Small routines that keep a room clear.', /^(How to |Outer Order|Organized Enough)/],
+  ['Small rooms', 'Living well with less floor.', /^(Goodbye, Things|The Minimalist Home|The Gentle Art)/],
+  ['Cozy homes', 'Arranging a room so it feels finished.', /^(Cozy Minimalist|Styled|The Interior Design)/],
+  ['The classics', 'The ones worth reading twice.', /^(A Pattern|Organizing from|The Organized Mind)/]];
+let volumes = null;
+const mixUp = l => { const a = [...l]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const fill = () => { const left = new Set(BOOKS); volumes = SHELF.map(([name, cover, re]) => { const mine = BOOKS.filter(b => re.test(b.title)); mine.forEach(b => left.delete(b)); return { name, cover, mine }; }); volumes[5].mine.push(...left); return volumes.map(v => ({ name: v.name, pages: [{ cover: v.cover }, ...mixUp(v.mine).map(b => ({ id: b.id, t: b.title, a: b.author, w: b.why }))] })); };
+let shelfBooks = null;
+const stories = () => (nItems || news.cached()?.items || news.STARTER).slice(0, 4).map(i => ({ title: i.title, link: i.link, by: `${i.source}, ${ago(i.date).replace(/^(Today|Yesterday)/, m => m.toLowerCase())}` }));
+// the wall takes the clearest color of a look: its first color is nearly always white
+const wallColor = s => { const f = h => { const n = parseInt(h.slice(1), 16), v = [n >> 16 & 255, n >> 8 & 255, n & 255], l = (v[0] * .3 + v[1] * .59 + v[2] * .11) / 255; return (Math.max(...v) - Math.min(...v)) / 255 + (l < .3 ? -1 : l > .9 ? -.3 : 0); }; return s.colors.slice(1, 4).reduce((a, b) => f(b) > f(a) + .02 ? b : a); };
+const CHOSEN = { Scandinavian: '#a8b5a2', Japandi: '#c8bba7', 'Mid-century modern': '#2f6c6a', Bohemian: '#d98b5f', Coastal: '#9cc3cf' }; // picked by eye; the fan opens with these
+const looks = r => { // five looks that suit the room, no two walls alike
+  const o = [], near = (a, b) => [1, 3, 5].reduce((t, i) => t + Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)), 0) < 45;
+  for (const s of [...(decorSeed ? stylesFor(r, decorSeed) : Object.keys(CHOSEN).map(n => STYLES.find(s => s.name === n))), ...STYLES]) { if (!s) continue; const c = CHOSEN[s.name] || wallColor(s); if (o.length < 5 && !o.some(x => x.name === s.name || near(x.c, c))) o.push({ name: s.name, c }); } return o;
+};
+const shown = () => room() || (example ||= sample());
+const PAINT = '#a3c0cf', painted = () => room()?.paint || db.paint || PAINT;
+let coat = '', newsSig = '';
+function tint(c) { const n = parseInt(c.slice(1), 16), m = v => Math.round(v + (255 - v) * .62); root.style.setProperty('--wall', `rgb(${m(n >> 16 & 255)},${m(n >> 8 & 255)},${m(n & 255)})`); $('meta[name=theme-color]').content = c; }
+// bring the 3D view in line with whatever just changed
+function sync() {
+  if (!SHELL) return; const r = shown(), after = res?.options?.length && res.show === 'after', o = after ? res.options[res.i] : null;
+  if (front) {
+    try {
+      front.setRoom(r, o ? o.items : r.items, r.name, after ? 'after' : 'before'); front.setStyles(looks(r)); const n = stories(), k = JSON.stringify(n); if (k !== newsSig) { newsSig = k; front.setNews(n); }
+      if (painted() !== coat) { coat = painted(); front.paint(coat); tint(coat); }
+    } catch (e) { console.error(e); log('3D view: ' + e.message); }
+  }
+  bars();
+}
+function bars() {
+  if (!SHELL) return; const r = room(), x = '<button class="orb" data-h="home" aria-label="Back to the shelf"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M5 5l12 12M17 5 5 17"/></svg></button>', b = (h, t, k = '') => `<button class="cap" data-h="${h}" ${k}>${t}</button>`; let html = '';
+  if (at === 'room') {
+    const O = res?.options, after = O?.length && res.show === 'after', o = after && O[res.i], gain = after ? headline(o) : '';
+    html = (res?.busy ? `<p class="line" role="status">Finding a better layout…</p>` : after ? `<div class="line"><span><b>${esc(o.title)}</b>${gain ? ` <em>${esc(gain)}</em>` : ''}</span>${O.length > 1 ? `<button data-h="next">Next of ${O.length}</button>` : ''}<button data-h="use" class="yes">Use it</button></div>` : '') +
+      `<div class="row3">${x}<div class="two" role="group" aria-label="Layout" data-on="${after || res?.busy ? 1 : 0}"><button data-h="now" aria-pressed="${!after && !res?.busy}">Now</button><button data-h="new" aria-pressed="${!!(after || res?.busy)}">New</button></div>${b('panel', 'Details')}</div>`;
+  } else if (at === 'books') { const [i, p] = spot, id = shelfBooks?.[i]?.pages[p]?.id; html = `<div class="row3">${x}${id === undefined ? (db.saved.length ? b('list', 'Reading list') : '') : b('save', db.saved.includes(id) ? 'Saved' : 'Save', `aria-pressed="${db.saved.includes(id)}"`) + b('find', 'Find a copy')}</div>`; }
+  else if (at === 'news') html = `<div class="row3">${x}${b('panel', 'More news')}</div>`; else if (at === 'decor') html = `<div class="row3">${x}${b('looks', 'Other looks')}${b('panel', 'About this look')}</div>`;
+  if (hud.dataset.html !== at + html) { hud.dataset.html = at + html; hud.innerHTML = html; } hud.classList.toggle('on', !!html && !!front);
+  const q = notice || (offer ? 'I can put names to the things I found. Open Details to choose.' : r && askBlock(r, pictures) ? 'I have a question about something I found. It is under Details.' : ''), on = !!front && !panel && q && q !== said && (at === 'room' || (at === 'home' && !!notice));
+  if (sayBox.dataset.q !== q) { sayBox.dataset.q = q; sayBox.innerHTML = q ? `<p>${esc(q)}</p><button data-h="ok" aria-label="Close this message">OK</button>` : ''; } sayBox.classList.toggle('on', !!on);
+}
+function visit(k, i) { // go to one of the places on the shelf
+  if (k === 'scan') { act.on(); return; }
+  if (k === 'room' && !room()) { const s = shown(); example = null; db.rooms.push(s); db.cur = s.id; save(); notice = 'This is a sample room. To see your own, go back to the shelf and tap the camera.'; }
+  if (panel) closePanel(); front?.go(k, i);
+}
+function arrive(k) { at = k; if (k !== 'home' && k !== 'scan') tab = k; else tab = 'room'; if (k === 'books') { const q = front.page(); spot = q; } if (k === 'news' && Date.now() - (news.cached()?.at || 0) > 108e5) loadNews(); render(); }
+function openPanel() { panel = true; root.classList.add('panel'); render(); scrollTo(0, 0); view.focus({ preventScroll: true }); }
+function closePanel() { panel = false; root.classList.remove('panel'); if (res && !res.options?.length && !res.busy) res = null; render(); }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-h]'); if (!b) return; const r = room();
+  ({ home: () => visit('home'), go: () => visit(...JSON.parse(b.dataset.to)), panel: openPanel, done: closePanel, ok: () => { said = sayBox.dataset.q; bars(); },
+    now: () => { if (res?.busy) act.back(); else show('before'); }, new: () => { if (res?.busy) return; if (res?.options?.length) show('after'); else if (r?.items.length) act.auto(); else toast('There is no furniture in this room yet. Scan it, or add pieces under Details.'); },
+    next: () => { res.i = (res.i + 1) % res.options.length; res.show = 'after'; render(); }, use: () => act.use(), looks: () => { decorSeed++; render(); },
+    save: () => { const id = shelfBooks[spot[0]].pages[spot[1]].id; db.saved = db.saved.includes(id) ? db.saved.filter(i => i !== id) : [...db.saved, id]; save(); bars(); },
+    find: () => { const q = shelfBooks[spot[0]].pages[spot[1]]; window.open(`https://openlibrary.org/search?q=${encodeURIComponent(q.t + ' ' + q.a.split(/ &| and /)[0])}`, '_blank', 'noopener'); }, list: listSheet })[b.dataset.h]?.();
+});
+function listSheet() {
+  const li = db.saved.map(i => BOOKS[i]).filter(Boolean); open(`<h2>Your reading list</h2>${li.length ? `<ul class="saved">${li.map(x => `<li><span>${esc(x.title)}<small>${esc(x.author)}</small></span><button class="btn quiet" data-un="${x.id}" aria-label="Remove ${esc(x.title)}">Remove</button></li>`).join('')}</ul>` : '<p class="mute">Nothing saved yet.</p>'}<button class="btn wide" data-shut>Close</button>`, bars);
+  $('[data-shut]', sheet).onclick = () => sheet.close(); $$('[data-un]', sheet).forEach(b => b.onclick = () => { db.saved = db.saved.filter(i => i !== +b.dataset.un); save(); listSheet(); });
+}
+const hooks = {
+  change: arrive, tap: (k, i) => { visit(k, i); return false; }, peek: () => { if (!room()) sync(); }, story: s => window.open(s.link, '_blank', 'noopener'), page: (i, p) => { spot = [i, p]; bars(); },
+  paint: (name, c) => { decorStyle = name; coat = c; tint(c); const r = room(); if (r) r.paint = c; else db.paint = c; save(); },
+  item: (id, pile) => { const r = room(); if (pile) clutterSheet(+id.slice(4)); else if (r?.items.some(i => i.id === id)) itemSheet(id); else toast('This piece is part of the new layout. Tap “Use it” to keep it.'); },
+  grab: () => { before = JSON.stringify(room()); },
+  move: (id, x, y) => { const r = room(), it = r?.items.find(i => i.id === id); if (!it) return null; it.x = x; it.y = y; keepIn(r, it); stick(r, it); return it; },
+  moved: (id, undo) => { if (undo) putBack(room(), JSON.parse(before)); res = null; save(); render(); },
+  lost: () => { log('3D view: the phone took its memory back'); unmount(); if (!sc) setTimeout(() => mountFront(at), 400); },
+};
+function unmount() { mounting++; front?.dispose(); front = null; stage.classList.remove('up'); bars(); }
+async function mountFront(to = 'home') {
+  if (!SHELL || front) return; const me = ++mounting; at = to; stage.classList.remove('up');
+  try { const n = +localStorage.getItem(FRONT) || 0; localStorage.setItem(FRONT, n + 1); } catch { /* private mode */ }
+  const calm = () => { try { localStorage.removeItem(FRONT); } catch { /* fine */ } };
+  try {
+    const m = await import('./shell.js'), c = document.createElement('canvas'); c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'A shelf built into the wall of your room'); $('canvas', stage)?.remove(); stage.prepend(c); newsSig = coat = '';
+    const f = await m.mount(c, new URL('../assets/3d/', import.meta.url).href, { books: shelfBooks ||= fill(), news: stories(), styles: looks(shown()) }, hooks);
+    if (me !== mounting) { f.dispose(); return; } front = f; if (window.TEST3D) window.front3d = f; sync(); if (to === 'room') f.go('room'); await f.start({ from: to === 'home' && !hello ? 'room' : to === 'room' ? 'room' : 'home' }); hello = true;
+    if (me !== mounting) return; stage.classList.add('up'); fails = 0; setTimeout(calm, 3000); sync();
+  } catch (e) {
+    console.warn(e); if (me !== mounting) return; log('3D view did not start: ' + (e?.message || e)); unmount(); if (++fails < 2) return setTimeout(() => mountFront(to), 800); calm(); simple(navigator.onLine === false ? 'The 3D view needs a connection the first time. Here is the simple view for now.' : 'The 3D view could not start on this phone, so here is the simple view.');
+  }
+}
+let hello = false;
+function simple(text) { SHELL = false; panel = false; root.classList.remove('shell', 'panel'); notice ||= text; tab = 'room'; render(); }
+function startFront() {
+  if (!SHELL) return; let n = 0; try { n = +localStorage.getItem(FRONT) || 0; } catch { /* fine */ }
+  if (n >= 2) { try { localStorage.removeItem(FRONT); } catch { /* fine */ } db.flat = 1; save(); SHELL = false; notice ||= 'The 3D view stopped twice on this phone, so Roomshift switched to the simple view. You can turn 3D back on under Scanner details.'; return; }
+  root.classList.add('shell'); tint(painted()); $('#places').innerHTML = [['Your room', ['room']], ...SHELF.map(([n], i) => ['Book: ' + n, ['books', i]]), ['News', ['news']], ['Decor', ['decor']], ['Scan a room', ['scan']]].map(([t, to]) => `<button data-h="go" data-to='${JSON.stringify(to)}'>${esc(t)}</button>`).join(''); mountFront('home');
+}
+// The camera on the shelf comes up to your eye; the real one takes over once the lens fills the screen. The 3D view is then let
+// go completely, because the scanner needs the phone's memory.
+let scanRoom = null, gone = 0;
+function toEye() { if (!SHELL) return; if (panel) closePanel(); scanRoom = db.rooms.length; if (front) { scanner.classList.add('iris'); at = 'scan'; front.go('scan'); } clearTimeout(gone); gone = setTimeout(() => { scanner.classList.remove('iris'); if (sc) unmount(); }, 1700); }
+function fromScan() { if (!SHELL) return; clearTimeout(gone); scanner.classList.remove('iris'); setTimeout(() => { const to = scanRoom !== null && db.rooms.length > scanRoom ? 'room' : 'home'; scanRoom = null; said = ''; if (front) { front.go(to); } else mountFront(to); }, 0); }
+
 /* ---------- Wiring ---------- */
 function render() {
   view.innerHTML = { room: roomView, news: newsView, books: booksView, decor: decorView }[tab]();
   $$('#tabs button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  sync();
 }
 const act = {
+  flat: () => { db.flat = SHELL ? 1 : 0; try { localStorage.removeItem(FRONT); } catch { /* fine */ } save(); location.href = location.pathname; },
   guide: () => guideSheet(), on: () => { if (!db.me && !db.askedH && !db.rooms.some(r => r.scan)) return heightSheet(); notice = ''; render(); cameraOn(); }, auto: () => { ask = askErr = notice = ''; go(autoPlan(room())); }, sample: () => { const s = sample(); db.rooms.push(s); db.cur = s.id; save(); render(); scrollTo(0, 0); },
   blank: () => { const r = newRoom(); db.rooms.push(r); db.cur = r.id; ask = askErr = ''; save(); render(); sizeSheet(); },
   rooms: roomsSheet, add: addSheet, kind: kindSheet, dshuffle: () => { decorSeed++; render(); }, dstyle: () => {}, size: sizeSheet, back: () => { run++; res = null; notice = askErr = ''; render(); scrollTo(0, 0); }, retry: () => go(res.plan),
@@ -680,8 +793,8 @@ view.addEventListener('click', e => {
 });
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tab === b.dataset.tab && tab === 'room' && res) act.back(); tab = b.dataset.tab; if (tab === 'books') { hand = deal(6); bi = 0; dropIn = true; } render(); scrollTo(0, 0); if (tab === 'news' && Date.now() - (news.cached()?.at || 0) > 108e5) loadNews(); });
 let lastW = innerWidth; addEventListener('resize', () => { if (innerWidth !== lastW && !drag) { lastW = innerWidth; render(); } });
-render();
+startFront(); render();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-try { if (localStorage.getItem('roomshift.warm')) setTimeout(startEye, 800); } catch { /* private mode */ } // already downloaded: have it ready before the camera goes on
+try { if (!SHELL && localStorage.getItem('roomshift.warm')) setTimeout(startEye, 800); } catch { /* private mode */ } // already downloaded: have it ready before the camera goes on
 // your height, typed under Scanner details
 document.addEventListener('change', e => { if (e.target.id !== 'myh') return; const h = readHeight(e.target.value); db.me = h > 48 && h < 90 ? Math.round(h) : 0; save(); log(db.me ? `height set to ${db.me} in` : 'height cleared'); render(); });

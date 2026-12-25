@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Roomshift</title>
 <meta name="description" content="Turn the camera on, turn around, and get better layouts for your room.">
-<meta name="theme-color" content="#dfe5e3">
+<meta name="theme-color" content="#a3c0cf">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Roomshift">
@@ -16,6 +16,11 @@
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+<div id="stage"><p id="word" aria-hidden="true">Roomshift</p></div>
+<div id="say" role="status"></div>
+<div id="hud"></div>
+<nav id="places" class="vh" aria-label="Places"></nav>
+<div id="pbar"><button class="btn" data-h="done">Done</button></div>
 <main id="view" tabindex="-1"></main>
 <nav id="tabs" aria-label="Main">
   <button data-tab="room"><svg viewBox="0 0 24 24"><path d="M4 4h16v16h-5M9 20H4V4M9 20a6 6 0 0 1 6-6v6"/></svg>Room</button>
