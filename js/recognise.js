@@ -13,7 +13,7 @@ export const MODELS = {
 };
 export const SIDE = 224, MEAN = [.48145466, .4578275, .40821073], STD = [.26862954, .26130258, .27577711];
 // Tuning. sure, lead and ask are about a family's share of the answer (see vocab.js): tune them with lab/recognise.html.
-export const RULES = { sure: .45, lead: 2, ask: .12, floorSim: .18, sureSim: .2, mine: .92, scale: 100,
+export const RULES = { sure: .3, lead: 2, ask: .12, floorSim: .18, sureSim: .2, mine: .92, scale: 100,
   members: 4, support: .3, standOut: .7, pileFurniture: .3 };
 export const CORE = 700, BATCH = 32, QUESTIONS = 5;
 // Each word's numbers are the average over these wordings. Change PROMPT_SET when they change, so kept numbers are redone.
