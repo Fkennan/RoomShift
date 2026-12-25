@@ -2,6 +2,7 @@
 import { Scan } from './scan.js';
 import { cam } from './path.js';
 import { OBJ } from './classes.js';
+import { targetsOf } from './crops.js';
 import { CATALOG } from './catalog.js';
 let s = null, jobs = new Map(), n = 0, born = 0;
 const dot = ({ x, y }) => ({ x, y });
@@ -23,7 +24,7 @@ onmessage = ({ data: d }) => {
     if (d.type === 'start') { cam.f = d.lens || .76; s = new Scan({ height: d.height, lens: !!d.lens }); jobs.clear(); born = Date.now() - 1000; return; } if (!s) return;
     if (d.type === 'see') { s.see(new Uint8ClampedArray(d.gray), d.w, d.h, d.pose); if (d.ask) { const j = s.take(); if (j) { j.at = d.at; jobs.set(++n, j); } postMessage({ type: 'job', id: j ? n : 0, kind: j ? j.kind : 'rest', ask: d.ask }); } }
     if (d.type === 'lost') { s.drop(jobs.get(d.id)); jobs.delete(d.id); }
-    if (d.type === 'measured') { const j = jobs.get(d.id); if (!j) return; jobs.delete(d.id); s.measured(j, d.grid, d.W, d.H); postMessage(state()); }
-    if (d.type === 'finish') { const part = s.around, f = s.finish(), frames = s.fit.frames.length, floor = s.fit.frames.filter(r => r.ok).length; postMessage({ type: 'done', part, frames, floor, f: f && { W: f.W, L: f.L, camH: f.camH, sd: f.sd, cuts: f.cuts || [], poly: f.poly || null, guessed: f.guessed || 0 }, lens: cam.f, sure: s.path.info > 4000, openings: f ? s.fit.openings() : null, out: f ? s.things.result() : null }); s = null; }
+    if (d.type === 'measured') { const j = jobs.get(d.id); if (!j) return; jobs.delete(d.id); s.measured(j, d.grid, d.W, d.H); if (j.key.fr) j.key.fr.jid = d.id; postMessage(state()); }
+    if (d.type === 'finish') { const part = s.around, f = s.finish(), frames = s.fit.frames.length, floor = s.fit.frames.filter(r => r.ok).length, out = f ? s.things.result() : null; let targets = []; try { if (f) targets = targetsOf(f, s.fit.frames, out); } catch (e) { console.warn('naming views: ' + e); } postMessage({ targets, type: 'done', part, frames, floor, f: f && { W: f.W, L: f.L, camH: f.camH, sd: f.sd, cuts: f.cuts || [], poly: f.poly || null, guessed: f.guessed || 0 }, lens: cam.f, sure: s.path.info > 4000, openings: f ? s.fit.openings() : null, out }); s = null; }
   } catch (e) { postMessage({ type: 'oops', text: String(e?.stack || e), finish: d.type === 'finish' }); }
 };
