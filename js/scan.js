@@ -43,21 +43,18 @@ export class Scan {
     if (rec.mv === undefined) rec.mv = rec.pts.length || rec.dt ? Path.moved(rec, learn) || STAY : STAY;
     const m = rec.mv; if (k.fr) return m; const C = m.C.map((v, i) => v + k.sum.C[i]); return { t: [m.t[0] + k.sum.t[0], m.t[1] + k.sum.t[1], 0], C, s: Math.sqrt(Math.max(C[0], C[2])), n: Math.min(m.n, k.sum.n) };
   }
-  // Where the movement could not be followed while walking, the person most likely kept going as before.
+  // Picks up the trail again after the camera was paused.
   settle(fr) {
     const F = this.fit.frames, i = F.length - 1, key = fr.key; if (i < 1) return;
-    const before = Scan.since(key.before);
     if (key.round !== F[i - 1].key?.round) { // the camera was paused: find an earlier view like this one, else trust the walls
       fr.move.s = 1.2; fr.move.C = null; const hit = this.look(i); if (hit) { const a = F[hit.i].pos; fr.pos = [a[0] + hit.x, a[1] + hit.y]; fr.move.x = fr.pos[0] - F[i - 1].pos[0]; fr.move.y = fr.pos[1] - F[i - 1].pos[1]; this.loops.push(hit); } return;
     }
-    if (before && (before.n > 0 || !this.fill)) { fr.seen = true; return; } const a = F[i - 1], b = F[i - 2];
-    if (key.walking && a?.seen && b?.seen) { const x = (a.move.x + b.move.x) / 2, y = (a.move.y + b.move.y) / 2; if (Math.hypot(x, y) > .08) { fr.move.x = x; fr.move.y = y; fr.pos = [a.pos[0] + x, a.pos[1] + y]; } }
   }
   // Is view i the same scene as an earlier view? Returns how far the phone had moved between them.
   look(i) {
     const F = this.fit.frames, fr = F[i], cand = [];
     for (let j = 0; j < i - 7; j++) { const o = F[j]; if (!o.ok || !o.key?.img) continue; const t = turn(o.pose, fr.pose), far = Math.hypot(o.pos[0] - fr.pos[0], o.pos[1] - fr.pos[1]); if (t < 16 && far < 1.4) cand.push([t / 16 + far, j]); }
-    for (const [, j] of cand.sort((a, b) => a[0] - b[0]).slice(0, 3)) { const o = F[j], m = Path.match({ img: o.key.img, w: o.key.w, h: o.key.h, pose: o.key.pose, depth: o.key.depth }, fr.key); if (m) return { i: j, j: i, x: m.t[0], y: m.t[1], s: Math.max(.05, m.s) }; }
+    for (const [, j] of cand.sort((a, b) => a[0] - b[0]).slice(0, 3)) { const o = F[j], m = Path.match({ img: o.key.img, w: o.key.w, h: o.key.h, pose: o.key.pose, depth: o.key.depth }, fr.key); if (m) return { i: j, j: i, x: m.t[0], y: m.t[1], s: Math.max(.05, m.s), C: m.C }; }
     return null;
   }
   // Views seen again later tie the two ends of the walk together.
