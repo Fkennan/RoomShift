@@ -67,7 +67,7 @@ export function setName(r, q, c) {
     it = make(base || 'other', { x: q.ref.x, y: q.ref.y, w: q.w, d: q.d, h: q.h, r: 0 }); it.seen = `${q.ref.x},${q.ref.y}`; r.items.push(it); keepIn(r, it);
   }
   if (!it) return false;
-  if (base ? base !== it.type : it.type !== 'other') { it.type = base || 'other'; delete it.kind; it.locked = !!CATALOG[it.type].fixed; }
+  if (base ? base !== it.type : it.type !== 'other') { const own = !!it.locked !== !!CATALOG[it.type]?.fixed; it.type = base || 'other'; delete it.kind; if (!own) it.locked = !!CATALOG[it.type].fixed; }
   if (c.fixed) it.locked = true;
   const n = r.items.filter(i => i !== it && i.thing === label).length;
   it.thing = label; it.name = n ? `${label} ${n + 1}` : label; it.store = c.store || ''; return true;
@@ -93,18 +93,18 @@ export function applyResults(r, targets, results, was = new Map()) {
 export function rounds(r, targets) {
   const fields = ['name', 'type', 'kind', 'locked', 'thing', 'store'], copy = o => Object.fromEntries(fields.map(f => [f, o[f]]));
   const find = ref => itemOf(r, ref) || pileOf(r, ref) || (ref.t === 'seen' ? r.items.find(i => i.seen === `${ref.x},${ref.y}`) : null);
-  const before = new Map(), left = new Map(); for (const t of targets) { const o = find(t.ref); if (o && t.ref.t !== 'seen') before.set(t.ref, copy(o)); }
+  const before = new Map(), left = new Map(), kept = new Set(); for (const t of targets) { const o = find(t.ref); if (o && t.ref.t !== 'seen') before.set(t.ref, copy(o)); }
   return (results, was) => {
     for (const t of targets) {
       const o = find(t.ref), mine = left.get(t.ref); if (!o || mine === undefined) continue;
-      if (o.user || o.name !== mine) continue; // renamed or answered since
+      if (o.user || fields.some(f => o[f] !== mine[f])) { kept.add(t.ref); continue; } // changed or answered since
       if (t.ref.t === 'seen') r.items.splice(r.items.indexOf(o), 1);
       else { for (const [f, v] of Object.entries(before.get(t.ref))) if (v === undefined) delete o[f]; else o[f] = v; }
     }
     // things the person changed themselves are left alone from here on
-    const touched = targets.filter(t => left.has(t.ref) && (o => o && (o.user || o.name !== (before.get(t.ref)?.name)))(find(t.ref))).map(t => JSON.stringify(t.ref));
+    const touched = targets.filter(t => kept.has(t.ref) || left.has(t.ref) && (o => o && (o.user || o.name !== (before.get(t.ref)?.name)))(find(t.ref))).map(t => JSON.stringify(t.ref));
     applyResults(r, targets, results.filter(x => !touched.includes(JSON.stringify(x.ref))), was);
-    for (const t of targets) { const o = find(t.ref); left.set(t.ref, o?.name); }
+    for (const t of targets) { const o = find(t.ref); left.set(t.ref, o ? copy(o) : undefined); }
   };
 }
 // Counts by kind of storage, for the ideas: piles on the floor and named things that need a home. count is the number of
@@ -147,6 +147,8 @@ export async function nameRoom(r, targets, shots, hooks) {
   const tier = tierFor(db, localStorage), me = job = { stopped: false, stop() { this.stopped = true; this.end?.(); shots?.drop(); if (job === this) job = null; } };
   try {
     if (tier === 'off' || !targets?.length || !shots?.map) return;
+    if (hooks.allow && !(await new Promise(ok => { me.end = () => ok(false); hooks.allow(tier).then(ok, () => ok(false)); }))) return;
+    me.end = null; if (me.stopped) return;
     const was = namesOf(r, targets), crops = await cutCrops(targets, shots); shots.drop(); if (me.stopped || !crops.length) return;
     pictures?.clear(); for (const t of crops) pictures?.set(JSON.stringify(t.ref), thumb(t.crops[t.crops.length - 1]));
     const out = t => ({ ...t, outdoors: /patio|yard|garden|deck|porch|balcony|garage|shed/.test(r.kind || '') });

@@ -40,5 +40,5 @@ onmessage = ({ data: d }) => {
     if (d.type === 'did') s.asked.push(d.req.id);
     if (d.type === 'skip') { s.asked.push(d.req.id); postMessage({ ...last, ask: s.ask(false) }); }
     if (d.type === 'reply') { if (!s.reply(d.req, d.value)) postMessage({ ...last, ask: d.req, doubt: true }); else if (d.req.kind === 'tape' || d.value === false) done(); else postMessage({ ...last, ask: s.ask(false) }); }
-  } catch (e) { postMessage({ type: 'oops', text: String(e?.stack || e), finish: d.type === 'finish' }); }
+  } catch (e) { postMessage({ type: 'oops', text: String(e?.stack || e), finish: ['finish', 'skip', 'reply'].includes(d.type) }); }
 };
