@@ -473,6 +473,8 @@ function hint() {
   const h = $('.hint', scanner); if (!h || !sc) return; let s; const a = sc.st.around, full = a > .93; if (full) sc.fullAt ||= performance.now();
   if (sc.camErr) s = 'The camera is blocked.'; else if (sc.noMotion) s = 'Motion sensors are blocked.'; else if (eye.state !== 'ok') s = 'Getting ready…';
   else if (sc.broke) s = 'The scanner could not start.';
+  else if (sc.req) s = sc.req.text;
+  else if (sc.st.ask && (full || sc.st.ask.id === 'light')) s = sc.st.ask.text;
   else if (full && sc.st.sd > .033 && performance.now() - sc.fullAt < 9000) s = 'Almost done. Tilt up until you see the ceiling.'; // a ceiling or door top pins down the scale
   else if (full) s = 'Whole room seen. Turn the camera off.';
   else if (sc.speed > 38) s = 'Slow down a little.';
@@ -505,18 +507,29 @@ function autoPlan(r) {
 }
 // Camera off: finish the measurements, build the plan and work out better layouts, with nothing left to press.
 async function cameraOff() {
-  const me = sc; stopLive(); mark('building'); scanner.innerHTML = `<div class="lv"><div class="over" role="status">Scan stopped. Working out the room’s shape, size and furniture…</div></div>`;
-  const { f, part, out, targets, openings, lens, sure, frames = 0, floor = 0 } = await new Promise(ok => { me.finish = ok; me.brain.postMessage({ type: 'finish' }); setTimeout(() => ok({ f: null, part: 0, slow: true }), 90000); });
+  const me = sc; stopLive(); mark('building'); waiting('Scan stopped. Working out the room’s shape, size and furniture…');
+  if (me.req) { me.brain.postMessage({ type: 'did', req: me.req }); me.req = null; }
+  let got = await work(me, { type: 'finish' }); got = got.f ? got : me.good || got;
+  // the check round: a few questions, with the camera coming back on when the app needs to see more
+  while (sc === me && got.ask && got.f && got.part >= .2) {
+    me.good = { ...got, ask: null }; const a = await askCheck(got); if (sc !== me) return;
+    if (a.done) break;
+    if (a.more) return moreViews(got.ask);
+    waiting('One moment…'); got = await work(me, a.skip ? { type: 'skip', req: got.ask } : { type: 'reply', req: got.ask, value: a.value }); if (!got.f) got = me.good;
+  }
+  if (sc !== me) return; const { f, part, out, targets, openings, lens, sure, unc, frames = 0, floor = 0 } = got;
   log(`camera off: ${frames} views measured, ${floor} showed floor, ${Math.round(part * 100)}% of the turn` + (f ? `, room ${f.W} x ${f.L} in${f.cuts.length ? `, ${f.cuts.length} cut-out` : ''}, ${out.items.length} pieces, ${out.clutter?.length || 0} clutter patches` : ', no room') + (eye?.ms ? `, ${Math.round(eye.ms)} ms a picture` : ''));
   if (!f || part < .2) { closeScan(); tab = 'room'; res = null;
     notice = frames < 3 ? `The scanner only measured ${frames} view${frames === 1 ? '' : 's'}${eye?.mode === 'full' ? '. This phone may be too slow for Full detail, so switch to Light under Scanner details' : ', so it never got going. Hold still for a second at the start, then turn slowly'}.` : floor < 3 ? 'The scanner rarely saw the floor, which it measures from. Hold the phone at chest height, tilt it down a little, and turn on more lights.' : 'That was too short to measure the room. Turn the camera on again and turn around slowly, all the way round, with some floor in view.';
     return render(); }
   if (sure) db.lens = db.lens ? db.lens * .6 + lens * .4 : lens; if (f.sd < .06) db.phone = { h: f.camH, sd: Math.max(.035, Math.hypot(f.sd, .03)) }; // remembered, so the next scan starts better informed
-  const r = newRoom({ W: f.W, L: f.L, cuts: f.cuts, poly: f.poly || null, ...openings, small: out.small, clutter: out.clutter || [], items: [], scan: { W: f.W, L: f.L, h: f.camH } }); if (out.items.length) r.items = await settle(r, out.items); r.kind = roomKind(r.items); r.name = nameRoom(r.items, r.kind); r.check = f.guessed || (floor < frames * .3 ? 1 : 0) || (f.sd > .08 ? 1 : 0);
+  const r = newRoom({ W: f.W, L: f.L, cuts: f.cuts, poly: f.poly || null, ...openings, small: out.small, clutter: out.clutter || [], items: [], scan: { W: f.W, L: f.L, h: f.camH } }); if (out.items.length) r.items = await settle(r, out.items); r.kind = roomKind(r.items); r.name = nameRoom(r.items, r.kind); const off = unc ? Math.ceil(2 * Math.max(unc.W, unc.L) * 100) : 0; r.check = f.guessed || (floor < frames * .3 ? 1 : 0) || (off > 12 ? 1 : 0);
   db.rooms.push(r); db.cur = r.id; save(); closeScan(); tab = 'room'; res = null; ask = askErr = '';
   if (r.check) notice = f.guessed ? `${f.guessed > 1 ? `${f.guessed} walls were` : 'One wall was'} hidden behind furniture or never in view, so the size is a best guess. Check it under Correct something, or scan again tilting the phone down so the floor along every wall shows.` : 'The scan was shaky or saw little floor, so the size may be off by more than usual. Check one wall with a tape measure under Correct something; the app learns from it.';
   else if (r.poly) notice = `The room is not a rectangle, so the plan follows its outline: ${r.poly.length} walls.`;
   else if (r.cuts.length) notice = 'The room is not a plain rectangle, so a corner has been cut out of the plan. If it is wrong, tap the cut-out to change or delete it.';
+  if (!r.check && f.taped) notice ||= 'The sizes you measured with a tape are used as they are.';
+  else if (!r.check && off > 2) notice ||= `Sizes from the camera are usually within ${off}% here. Measure with a tape if you need them exact.`;
   notice ||= part < .85 ? `Only about ${Math.round(part * 100)}% of the room was seen, so the rest is a guess. A full turn gives a better plan.` : !r.items.length ? 'The room was measured, but no furniture was recognized. More light usually helps.' : '';
   if (r.items.some(i => !i.locked)) go(autoPlan(r)); else { render(); scrollTo(0, 0); }
   nameScan(r, targets, me.shots);
@@ -533,6 +546,27 @@ function otherSheet(key) {
   const r = room();
   open(`<form method="dialog"><h2>What is this?</h2><label class="fld"><span>Name</span><input class="in" name="what" maxlength="28" autocomplete="off"></label><button class="btn main wide" value="ok">Done</button></form>`);
   const f = $('form', sheet); f.onsubmit = () => { answer(db, r, key, f.elements.what.value); save(); renamed(); };
+}
+const waiting = text => { scanner.innerHTML = `<div class="lv"><div class="over" role="status">${esc(text)}</div></div>`; };
+const work = (me, msg) => new Promise(ok => { const late = setTimeout(() => ok({ f: null, part: 0, slow: true }), 90000); me.finish = d => { clearTimeout(late); ok(d); }; me.brain.postMessage(msg); });
+// One question at a time. Resolves with { value }, { more }, { skip } or { done }.
+function askCheck({ ask: a, doubt }) {
+  const box = (n, l) => `<label class="fld"><span>${l}</span><input class="in" name="${n}" type="number" inputmode="decimal" min="0" step="any"></label>`;
+  const body = a.kind === 'yesno' ? `<div class="row"><button class="btn" data-a="no">No</button><button class="btn main" data-a="yes">Yes</button></div>`
+    : a.kind === 'tape' ? `<form id="tape">${doubt ? '<p>That is far from what the camera saw. Check you measured between those two walls, then enter it again.</p>' : ''}<div class="two">${box('ft', 'Feet')}${box('in', 'Inches')}</div><div class="row"><button type="button" class="btn" data-a="skip">Skip</button><button class="btn main">Use this</button></div></form>`
+      : `<div class="row"><button class="btn" data-a="skip">Skip</button><button class="btn main" data-a="more">Turn the camera on</button></div>`;
+  scanner.innerHTML = `<div class="lv"><div class="lbot"><p role="status"><b>${esc(a.text)}</b></p><p class="stat">${esc(a.why)}</p>${body}<button class="btn" data-a="done">Show my room now</button></div></div>`;
+  return new Promise(ok => {
+    $$('[data-a]', scanner).forEach(b => b.onclick = () => ok({ yes: { value: true }, no: { value: false }, skip: { skip: true }, more: { more: true }, done: { done: true } }[b.dataset.a]));
+    const f = $('#tape', scanner); if (f) f.onsubmit = e => { e.preventDefault(); const v = (parseFloat(f.elements.ft.value) || 0) * 12 + (parseFloat(f.elements.in.value) || 0); if (v > 0) ok({ value: v }); };
+  });
+}
+// The camera comes back on and the same scan carries on.
+async function moreViews(req) {
+  const me = sc; Object.assign(me, { done: false, req, held: null, log: [], pose: null, speed: 0 }); me.st = { ...me.st, ask: null };
+  scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" hidden aria-hidden="true"></div></div><div class="lbot"></div></div>`;
+  me.brain.postMessage({ type: 'resume' }); addEventListener('deviceorientation', onTurn); paint(); await camera(); if (sc !== me) return;
+  eye.busy = false; eye.on = onSeen; me.raf = requestAnimationFrame(tick); paint(); mark('scanning');
 }
 scanner.addEventListener('cancel', e => { e.preventDefault(); if (sc && !sc.done) closeScan(); });
 scanner.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || !sc) return; ({ off: () => eye.state === 'ok' ? cameraOff() : closeScan(), close: closeScan, cam: camera, reload: () => { startEye(); eye.on = onSeen; paint(); } })[b.dataset.s]?.(); });
