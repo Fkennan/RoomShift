@@ -10,7 +10,7 @@ await new Promise(ok => srv.listen(0, ok)); const BASE = `http://localhost:${srv
 const br = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const bad = []; let shots = 0; const fail = s => { bad.push(s); console.log('  PROBLEM ' + s); };
 async function start(db, vp = { width: 390, height: 844 }) {
-  const ctx = await br.newContext({ viewport: vp, deviceScaleFactor: 1, hasTouch: true, serviceWorkers: 'block' }), pg = await ctx.newPage();
+  const ctx = await br.newContext({ viewport: vp, deviceScaleFactor: +(process.env.DPR || 1), hasTouch: true, serviceWorkers: 'block' }), pg = await ctx.newPage();
   pg.on('pageerror', e => fail('page error: ' + e.message)); pg.on('console', m => { if (m.type() === 'error' && !/ERR_|404|Failed to load/.test(m.text())) fail('console: ' + m.text().slice(0, 300)); });
   await pg.addInitScript(d => { if (d && !localStorage.getItem('roomshift.v1')) localStorage.setItem('roomshift.v1', JSON.stringify(d)); window.TEST3D = 1; }, db); await pg.goto(BASE); return { ctx, pg };
 }

@@ -145,3 +145,10 @@ h1 .kind{display:block;font-size:.85rem;font-weight:600;color:var(--mute);letter
 .shell #toast{bottom:calc(var(--bot) + 140px);border-radius:22px}.shell.panel #toast{bottom:calc(var(--bot) + 20px)}
 .scan.iris{animation:iris 1s cubic-bezier(.5,0,.2,1) .62s both}@keyframes iris{from{clip-path:circle(0 at 50% 45%)}to{clip-path:circle(75vmax at 50% 45%)}}.scan.iris::backdrop{background:none}
 @media (prefers-reduced-motion:reduce){.shell #hud.on{transition:none}}
+
+/* ---------- checking the room on its photos ---------- */
+.rv{flex:1;min-height:0;display:flex;flex-direction:column;background:#1d2b33}.rvp{position:relative;flex:1;min-height:0;margin-top:var(--top);overflow:hidden}.rvp canvas,.lv .ov{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.rvp canvas{position:absolute;inset:0;width:100%;height:100%}
+.rvb{display:grid;gap:12px;padding:12px 14px calc(var(--bot) + 14px);background:#fff;color:var(--ink);border-radius:18px 18px 0 0;margin-top:-16px;position:relative}.rvh{min-height:2.7em;line-height:1.35;font-size:.98rem;text-wrap:balance}
+.strip{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:3px 14px}.strip button{flex:none;width:52px;height:66px;border-radius:10px;overflow:hidden;opacity:.62;transition:opacity .2s}.strip img{width:100%;height:100%;object-fit:cover;display:block}.strip [aria-pressed=true]{opacity:1;box-shadow:0 0 0 3px var(--ink)}
+.rvb .row{margin:0}.lbot .btn:disabled{opacity:.4}
+.lv.held video{visibility:hidden}

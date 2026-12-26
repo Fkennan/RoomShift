@@ -94,3 +94,13 @@ the camera starts a scan, and the framed plan pulls back to your room in 3D, bui
   vendor/three     three.js (MIT license)     fonts    Libre Caslon Text and Hanken Grotesk (SIL Open Font License)
 If 3D cannot start, or stops twice, the app uses the simple view. Add ?flat to the address to see it, or use the button under
 Scanner details. Tests: node tests/shell.mjs, node tests/e2e.mjs front
+
+Correcting the room on the camera picture (version 16)
+While the camera is on, js/marks.js draws the rough fit over the picture: a film on every wall and piece, points on the
+corners, names and sizes. js/brain.js sends that fit (live) without touching the final measurement. A tap holds the picture;
+js/editor.js handles the dragging, js/fix.js moves walls and corners, js/scanfix.js carries the changes into the finished
+room. After the scan the same drawing appears on the photos (review in js/app.js). Photos and built models are kept in the
+phone's database by js/keep.js and go when the room is deleted.
+js/build3d.js builds each piece from those photos (js/builder.js runs it in the background): a block of cells starts as what
+is usual for that kind of piece, the photos carve it, and the surface takes its colors from the photos. Pieces seen in too
+few photos keep the standard model. Tests: tests/photos.mjs (needs rendered photos), "fix" in tests/e2e.mjs.

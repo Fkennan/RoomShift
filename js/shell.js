@@ -3,6 +3,8 @@
 // All lighting was worked out beforehand (assets/3d), so the phone only has to draw. One scene unit is one metre.
 import * as T from '../vendor/three/three.js';
 import { CATALOG } from './catalog.js';
+import { ringOf, edgesOf, openingsOf, shelfSite } from './ring.js';
+export { ringOf, edgesOf, openingsOf, shelfSite };
 const V = (x, y, z) => new T.Vector3(x, y, z), clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t;
 const seg = (t, a, b) => clamp((t - a) / (b - a)), ease = t => t * t * t * (t * (t * 6 - 15) + 10), out = t => 1 - Math.pow(1 - t, 3);
 const D2R = Math.PI / 180, IN = .0254, INK = '#1d2b33', SOFT = '#50616a', SERIF = '"Libre Caslon Text", Georgia, serif', SANS = '"Hanken Grotesk", system-ui, sans-serif', WALL_H = 2.7;
@@ -17,43 +19,6 @@ export class Spring {
   set(x) { this.x = this.to = x; this.v = 0; }
 }
 
-/* ---------- plan geometry (inches, no drawing) ---------- */
-// The outline of a room as one ring of points: its polygon, or its rectangle with the cut-out corners taken off.
-export function ringOf(r) {
-  if (r.poly?.length > 2) return r.poly.map(p => [p[0], p[1]]);
-  const cuts = (r.cuts || []).filter(c => !c.auto), box = [[0, 0], [r.W, 0], [r.W, r.L], [0, r.L]]; if (!cuts.length) return box;
-  const u = (a, max) => [...new Set([0, max, ...a.map(v => clamp(v, 0, max))])].sort((p, q) => p - q), xs = u(cuts.flatMap(c => [c.x0, c.x1]), r.W), ys = u(cuts.flatMap(c => [c.y0, c.y1]), r.L);
-  const inn = (i, j) => { if (i < 0 || j < 0 || i >= xs.length - 1 || j >= ys.length - 1) return false; const x = (xs[i] + xs[i + 1]) / 2, y = (ys[j] + ys[j + 1]) / 2; return !cuts.some(c => x > c.x0 && x < c.x1 && y > c.y0 && y < c.y1); };
-  const next = new Map(), put = (a, b) => { const k = a.join(); next.has(k) ? next.get(k).push(b) : next.set(k, [b]); };
-  for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) { if (!inn(i, j)) continue; const a = [xs[i], ys[j]], b = [xs[i + 1], ys[j]], c = [xs[i + 1], ys[j + 1]], d = [xs[i], ys[j + 1]];
-    if (!inn(i, j - 1)) put(a, b); if (!inn(i + 1, j)) put(b, c); if (!inn(i, j + 1)) put(c, d); if (!inn(i - 1, j)) put(d, a); }
-  let best = [];
-  while (next.size) { const start = next.keys().next().value, ring = []; let k = start; for (let n = 0; n < 400; n++) { const l = next.get(k); if (!l) break; const p = l.pop(); if (!l.length) next.delete(k); ring.push(k.split(',').map(Number)); k = p.join(); if (k === start) break; } if (area(ring) > area(best)) best = ring; }
-  const n = best.length, keep = best.filter((p, i) => { const a = best[(i + n - 1) % n], b = best[(i + 1) % n]; return Math.abs((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) > 1e-6; }); return keep.length > 2 ? keep : box;
-}
-const area = p => { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; a += p[i][0] * q[1] - q[0] * p[i][1]; } return Math.abs(a) / 2; };
-export function edgesOf(r) {
-  const p = ringOf(r); let s = 0; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; s += p[i][0] * q[1] - q[0] * p[i][1]; } const k = s > 0 ? 1 : -1;
-  return p.map((a, i) => { const b = p[(i + 1) % p.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return { a, b, len, n: [-(b[1] - a[1]) / len * k, (b[0] - a[0]) / len * k] }; }).filter(e => e.len > 1);
-}
-// Where doors and windows are: the point on the wall, and which edge that is.
-export function openingsOf(r, E = edgesOf(r)) {
-  const f = (o, kind) => { const [x, y] = o.at ? [o.at.x, o.at.y] : [[o.pos, 0], [r.W, o.pos], [o.pos, r.L], [0, o.pos]][o.wall] || [0, 0]; let best = null, bd = 1e9;
-    E.forEach((e, i) => { const ux = (e.b[0] - e.a[0]) / e.len, uy = (e.b[1] - e.a[1]) / e.len, t = clamp((x - e.a[0]) * ux + (y - e.a[1]) * uy, 0, e.len), d = Math.hypot(e.a[0] + ux * t - x, e.a[1] + uy * t - y); if (d < bd) { bd = d; best = { kind, edge: i, t, width: Math.min(o.width || 32, e.len) }; } }); return best; };
-  return [...(r.doors || []).map(o => f(o, 'door')), ...(r.windows || []).map(o => f(o, 'window'))].filter(Boolean);
-}
-// The stretch of wall the shelf is built into: long enough, no door or window in it, and not behind a tall piece.
-export function shelfSite(r) {
-  const E = edgesOf(r), O = openingsOf(r, E), HALF = 25; let best = null;
-  const side = e => (Math.abs(e.n[1]) >= Math.abs(e.n[0]) ? (e.n[1] > 0 ? 0 : 2) : e.n[0] > 0 ? 3 : 1);
-  E.forEach((e, i) => { const ux = (e.b[0] - e.a[0]) / e.len, uy = (e.b[1] - e.a[1]) / e.len, room = e.len - HALF * 2, N = Math.max(1, Math.round(Math.max(0, room) / 6));
-    for (let s = 0; s <= N; s++) { const t = room > 0 ? HALF + room * s / N : e.len / 2; let c = room < 0 ? -room * 4 : 0;
-      for (const o of O) if (o.edge === i) c += Math.max(0, HALF + o.width / 2 + 3 - Math.abs(o.t - t)) * 6;
-      for (const it of r.items || []) { const dx = it.x - e.a[0], dy = it.y - e.a[1], along = dx * ux + dy * uy, off = dx * e.n[0] + dy * e.n[1], big = Math.max(it.w, it.d) / 2, tall = it.h || 30; if (off > 40 || tall < 40) continue; c += Math.max(0, HALF + big - Math.abs(along - t)) * (tall > 55 ? 2.5 : .8); }
-      const kind = (r.edges || []).find(q => q.side === side(e))?.kind; if (r.outdoor && kind !== 'house') c += 60;
-      c += side(e) * 1.5 + Math.abs(t / e.len - .3) * 4 - Math.min(e.len, 200) * .03; if (!best || c < best.c) best = { c, edge: i, t }; } });
-  const e = E[best.edge], k = best.t / e.len; return { ...best, x: mix(e.a[0], e.b[0], k), y: mix(e.a[1], e.b[1], k), n: e.n, turn: Math.atan2(-e.n[0], e.n[1]) };
-}
 export const feetIn = v => { v = Math.round(v); return `${Math.floor(v / 12)} ft${v % 12 ? ` ${v % 12} in` : ''}`; };
 
 /* ---------- files ---------- */
@@ -201,17 +166,21 @@ export async function mount(canvas, base, data, on = {}) {
 
   /* ---------- furniture ---------- */
   const models = new Map(), items = new Map(); let show = 'before';
-  const model = n => { if (!models.has(n)) models.set(n, (async () => { const d = await pack(base + n + '.bin'), g = geo(d.geo[0]), pre = PRE[n] || 0; if (pre) g.rotateY(pre); g.computeBoundingBox(); const t = load(n), sh = load(n + '_sh'); await Promise.all([t.ready, sh.ready]); const b = g.boundingBox; return { g, mat: baked(t), sh, pre, w: b.max.x - b.min.x, d: b.max.z - b.min.z, h: b.max.y, cx: (b.max.x + b.min.x) / 2, cz: (b.max.z + b.min.z) / 2 }; })().catch(e => { models.delete(n); throw e; })); return models.get(n); };
+  // a piece built from the person's own photos (js/build3d.js): '@' + room / piece / when it was built
+  const own = async n => { const [rid, id] = n.slice(1).split('/'), d = await on.look?.({ id: rid }, id); if (!d) throw new Error('no built model'); const g = new T.BufferGeometry(), P = new Float32Array(d.pos.length); for (let i = 0; i < P.length; i++) P[i] = d.pos[i] * IN; g.setAttribute('position', new T.BufferAttribute(P, 3)); g.setAttribute('normal', new T.BufferAttribute(d.nor, 3)); g.setAttribute('uv', new T.BufferAttribute(d.uv, 2)); g.setIndex(new T.BufferAttribute(d.idx, 1));
+    const url = URL.createObjectURL(d.pic); try { const t = await loader.loadAsync(url); t.colorSpace = T.NoColorSpace; t.anisotropy = 8; return { g, mat: baked(t), sh: softTex, own: true, pre: 0, w: d.w * IN, d: d.d * IN, h: d.h * IN, cx: 0, cz: 0 }; } finally { URL.revokeObjectURL(url); } };
+  const softTex = card(128, 128, (g, W) => { const im = g.createImageData(W, W); for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const f = v => { const t = clamp((.5 - Math.abs(v / W - .5)) / .3); return t * t * (3 - 2 * t); }; im.data[(y * W + x) * 4 + 3] = 235 * f(x + .5) * f(y + .5); } g.putImageData(im, 0, 0); });
+  const model = n => { if (!models.has(n)) models.set(n, n[0] === '@' ? own(n).catch(e => { models.delete(n); throw e; }) : (async () => { const d = await pack(base + n + '.bin'), g = geo(d.geo[0]), pre = PRE[n] || 0; if (pre) g.rotateY(pre); g.computeBoundingBox(); const t = load(n), sh = load(n + '_sh'); await Promise.all([t.ready, sh.ready]); const b = g.boundingBox; return { g, mat: baked(t), sh, pre, w: b.max.x - b.min.x, d: b.max.z - b.min.z, h: b.max.y, cx: (b.max.x + b.min.x) / 2, cz: (b.max.z + b.min.z) / 2 }; })().catch(e => { models.delete(n); throw e; })); return models.get(n); };
   const shadeM = t => new T.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { map: { value: t }, o: { value: 1 }, lo: { value: new T.Vector4() } }, vertexShader: VS, fragmentShader: `uniform sampler2D map;uniform float o;uniform vec4 lo;varying vec2 vU;varying vec3 vW;varying vec3 vN;void main(){if(vW.x<lo.x||vW.z<lo.y||vW.x>lo.z||vW.z>lo.w)discard;float a=texture2D(map,vU).a;vec2 q=min(vU,1.-vU);a=clamp((a-.05)/.95,0.,1.)*smoothstep(0.,.12,min(q.x,q.y));gl_FragColor=vec4(.13,.08,.05,a*.62*o);}` });
   let order = 0;
   async function dress(q) { // give a piece its model; until then it is simply not there yet
-    const n = q.model; let m; try { m = await model(n); } catch { if (n === 'other') return; q.model = 'other'; return dress(q); } if (!alive || q.model !== n || !items.has(q.id)) return;
-    if (q.mesh) { q.g.remove(q.mesh); q.s.remove(q.sm); q.sm.material.dispose(); }
-    q.mesh = new T.Mesh(m.g, m.mat); q.base = m; q.g.add(q.mesh); const f = FOOT[n].map(v => (v + 3.8) * .3048); q.sm = new T.Mesh(new T.PlaneGeometry(f[0], f[1]), shadeM(m.sh)); q.sm.rotation.set(-Math.PI / 2, 0, m.pre); q.sm.renderOrder = 2; q.s.add(q.sm); fit(q); stir(1500);
+    const n = q.model; let m; try { m = await model(n); } catch { if (n === 'other') return; q.model = n[0] === '@' ? modelFor(q.it.type) : 'other'; return dress(q); } if (!alive || q.model !== n || !items.has(q.id)) return;
+    if (q.mesh) { q.g.remove(q.mesh); if (q.base.own) { const b = q.base; models.forEach((v, k) => { if (k === q.was) models.delete(k); }); b.g.dispose(); b.mat.uniforms.map.value.dispose(); b.mat.dispose(); } q.s.remove(q.sm); q.sm.material.dispose(); }
+    q.mesh = new T.Mesh(m.g, m.mat); q.base = m; q.was = n; q.g.add(q.mesh); const f = m.own ? [m.w / .74, m.d / .74] : FOOT[n].map(v => (v + 3.8) * .3048); q.sm = new T.Mesh(new T.PlaneGeometry(f[0], f[1]), shadeM(m.sh)); q.sm.rotation.set(-Math.PI / 2, 0, m.pre); q.sm.renderOrder = 2; q.s.add(q.sm); fit(q); stir(1500);
   }
-  function fit(q) { const m = q.base, i = q.it; if (!m) return; const sx = i.w * IN / m.w, sz = i.d * IN / m.d, sy = clamp((i.h || 30) / (CATALOG[i.type]?.h || 30), .45, 2); q.mesh.scale.set(sx, q.pile ? Math.min(sx, sz) : sy, sz); q.mesh.position.set(-m.cx * sx, 0, -m.cz * sz); const turned = Math.abs(m.pre) > 1; q.sm.scale.set(turned ? sz : sx, turned ? sx : sz, 1); q.hit.scale.set(i.w * IN, m.h * (q.pile ? 1 : sy), i.d * IN); q.hit.position.y = m.h * sy / 2; }
+  function fit(q) { const m = q.base, i = q.it; if (!m) return; const sx = i.w * IN / m.w, sz = i.d * IN / m.d, sy = m.own ? (i.h || 30) * IN / m.h : clamp((i.h || 30) / (CATALOG[i.type]?.h || 30), .45, 2); q.mesh.scale.set(sx, q.pile ? Math.min(sx, sz) : sy, sz); q.mesh.position.set(-m.cx * sx, 0, -m.cz * sz); const turned = Math.abs(m.pre) > 1; q.sm.scale.set(turned ? sz : sx, turned ? sx : sz, 1); q.hit.scale.set(i.w * IN, m.h * (q.pile ? 1 : sy), i.d * IN); q.hit.position.y = m.h * sy / 2; }
   function place(id, it, pile) {
-    let q = items.get(id); const n = pile ? pile : modelFor(it.type), rot = -(it.spin ?? it.r ?? 0) * Math.PI / 2;
+    let q = items.get(id); const n = pile ? pile : it.look && on.look ? `@${rm.r.id}/${id}/${it.look}` : modelFor(it.type), rot = -(it.spin ?? it.r ?? 0) * Math.PI / 2;
     if (!q) { q = { id, g: new T.Group(), s: new T.Group(), hit: new T.Mesh(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial({ visible: false })), x: new Spring(it.x * IN, 3.1), z: new Spring(it.y * IN, 3.1), r: new Spring(rot, 3.1), on: new Spring(0, 3.4), n: order++, pile }; q.hit.userData.id = id; q.g.add(q.hit); RG.add(q.g, q.s); items.set(id, q); }
     const go = (s, v) => { if (s.held) return; s.to = v; if (still.matches) s.set(v); }; q.it = { ...it }; go(q.x, it.x * IN); go(q.z, it.y * IN); let d = (rot - q.r.to) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; go(q.r, q.r.to + d); go(q.on, 1);
     if (q.model !== n) { q.model = n; dress(q); } else fit(q); return q;
@@ -227,7 +196,7 @@ export async function mount(canvas, base, data, on = {}) {
     const next = { ring: rm.ring, items: r.items.map(i => ({ x: i.x, y: i.y, w: i.w, d: i.d, r: i.r, spin: i.spin })), turn: rm.site.turn, name }; if (JSON.stringify(next) !== JSON.stringify(plan)) { plan = next; planTex.again(); }
     fitted = null; stir(1200);
   }
-  const drop = q => { items.delete(q.id); RG.remove(q.g, q.s); q.sm?.material.dispose(); };
+  const drop = q => { items.delete(q.id); RG.remove(q.g, q.s); q.sm?.material.dispose(); if (q.base?.own) { models.delete(q.was); q.base.g.dispose(); q.base.mat.uniforms.map.value.dispose(); q.base.mat.dispose(); } };
 
   /* ---------- where everything is, as a function of progress, so every move can be dragged back and forth ---------- */
   const st = { at: 'home', book: 0 }, p = { room: new Spring(0, 2.7), books: new Spring(0, 3.3), news: new Spring(0, 3.5), decor: new Spring(0, 3.3), scan: new Spring(0, 3.4) }, orbit = { y: new Spring(0, 7), x: new Spring(0, 7) }, tilt = { x: new Spring(0, 4), y: new Spring(0, 4) }, wave = new Spring(99, 1.15);

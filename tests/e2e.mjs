@@ -74,7 +74,7 @@ function fakes() {
     const u = String(url); if (u.endsWith('/seg.js')) return seg(); if (u.endsWith('/recognise.js')) return names();
     const w = new Real(url, o); if (!u.endsWith('/brain.js')) return w;
     const post = w.postMessage.bind(w); w.postMessage = (d, x) => { if (d.type === 'see' && d.ask) F.askT = F.frame() / RATE; if (d.type === 'start') F.brainStarts = (F.brainStarts || 0) + 1; post(d, x); };
-    w.addEventListener('message', ({ data: d }) => { if (d.type === 'done') F.done.push({ ask: d.ask, part: d.part, f: d.f, doubt: d.doubt }); if (d.type === 'oops') console.error('brain: ' + d.text); });
+    w.addEventListener('message', ({ data: d }) => { if (d.type === 'done' && !d.views) F.done.push({ ask: d.ask, part: d.part, f: d.f, doubt: d.doubt }); if (d.type === 'oops') console.error('brain: ' + d.text); });
     return w;
   };
 }
@@ -84,7 +84,7 @@ const problems = [];
 async function open(name, spec, opts = {}) {
   const ctx = await br.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', serviceWorkers: 'block' });
   for (const f of fs.readdirSync(OUT)) if (f.startsWith(name + '-')) fs.rmSync(`${OUT}/${f}`);
-  await ctx.addInitScript(fakes); if (opts.front) await ctx.addInitScript(() => { window.TEST3D = 1; }); const pg = await ctx.newPage(); let n = 0;
+  await ctx.addInitScript(fakes); await ctx.addInitScript(() => { window.TEST3D = 1; }); const pg = await ctx.newPage(); let n = 0;
   pg.on('pageerror', e => problems.push(`${name}: pageerror ${e.message}`)); pg.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !/GL Driver/.test(m.text())) problems.push(`${name}: console ${m.text()}`); });
   const S = {
     pg, name,
@@ -107,13 +107,20 @@ async function open(name, spec, opts = {}) {
       S.say('hints: ' + seen.map(s => `${s.t.toFixed(0)}s "${s.hint}"`).join(' | '));
     },
     // wait for either the next question or the finished room
-    next: () => pg.waitForFunction(() => { const s = document.querySelector('#scan'); return !s.open || !!s.querySelector('[data-a]'); }, null, { timeout: 200000 }).then(() => pg.evaluate(() => document.querySelector('#scan').open ? { ask: window.fake.done.at(-1).ask, doubt: window.fake.done.at(-1).doubt, text: document.querySelector('#scan').innerText } : null)),
+    next: async () => {
+      for (;;) {
+        await pg.waitForFunction(() => { const s = document.querySelector('#scan'); return !s.open || !!s.querySelector('[data-a],[data-r=done]'); }, null, { timeout: 200000 }); if (!await pg.$('#scan[open] [data-r=done]')) break;
+        // the photos with everything drawn on them: look, let a scenario touch it, then say it is right
+        await pg.waitForTimeout(700); await S.shot('photos'); S.checked = (S.checked || 0) + 1; await S.onPhotos?.(); await pg.click('#scan [data-r=done]'); await pg.waitForFunction(() => !document.querySelector('#scan').open, null, { timeout: 20000 });
+      }
+      return pg.evaluate(() => document.querySelector('#scan').open ? { ask: window.fake.done.at(-1).ask, doubt: window.fake.done.at(-1).doubt, text: document.querySelector('#scan').innerText } : null);
+    },
     // answer the check round as the person would. Returns what was typed for each tape question.
     answer: async (o = {}) => {
       const typed = {};
       for (let i = 0; i < 12; i++) {
         const q = await S.next(); if (!q) break; const a = q.ask; S.say(`question ${a.id}: ${q.text.replace(/\n+/g, ' / ')}`); await S.shot('ask-' + a.kind);
-        if (o.stop === a.kind) { await pg.click('#scan [data-a="done"]'); break; }
+        if (o.stop === a.kind) { await pg.click('#scan [data-a="done"]'); await pg.waitForTimeout(300); await S.next(); break; }
         if (a.kind === 'yesno') { const yes = o.yes ?? await pg.evaluate(az => { const R = window.fake.R, dx = Math.sin(az), dy = -Math.cos(az), k = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0); return !(R.arch && k === R.arch.side); }, a.az); S.say('answer ' + (yes ? 'Yes' : 'No')); await pg.click(`#scan [data-a="${yes ? 'yes' : 'no'}"]`); }
         else if (a.kind === 'tape') {
           const v = await pg.evaluate(az => { const R = window.fake.R, M = R.main || R; return Math.abs(Math.sin(az)) > Math.abs(Math.cos(az)) ? M.W : M.L; }, a.az), val = o.typo && !i ? v * 3 : v;
@@ -184,6 +191,18 @@ const SCEN = {
     await pg.click('[data-do="rooms"]'); await S.shot('rooms-sheet'); await pg.keyboard.press('Escape');
     await S.end();
   },
+  // stopping in the middle of a scan to put something right, then carrying on; and the same on the photos afterwards
+  async fix() {
+    const S = await open('fix', { kind: 'bench', room: 'living', mode: 'walk', seed: 3 }, { db: skipHeight }), pg = S.pg, mid = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; await S.build(); await pg.click('[data-do="on"]');
+    const spots = () => pg.evaluate(() => window.hotspots?.() || []), wait = async (test, what) => { for (let i = 0; i < 150; i++) { const h = (await spots()).find(test); if (h) return h; await pg.waitForTimeout(150); } S.bad('never saw ' + what); return null; };
+    await S.film(.55, []); const h = await wait(h => h.kind === 'name' && h.pile === undefined, 'a named piece while filming'); if (h) {
+      await S.shot('live'); await pg.mouse.click(...mid(h.box)); await pg.waitForSelector('#scan [data-s=thaw]'); await S.shot('held'); if (await pg.evaluate(() => JSON.parse(localStorage.getItem('roomshift.v1')).rooms.length)) S.bad('holding the picture saved a room');
+      const n = await wait(q => q.kind === 'name' && q.id === h.id, 'its name on the held picture'); for (let i = 0; i < 3 && !await pg.$('#sheet[open]'); i++) { const m = (await spots()).find(q => q.kind === 'name' && q.id === n.id); await pg.mouse.click(...mid(m.box)); await pg.waitForTimeout(250); }
+      await pg.fill('#sheet [name=name]', 'Grandma chair'); await pg.fill('#sheet [name=h]', '41'); await S.shot('held-sheet'); await pg.click('#sheet .main'); await pg.waitForTimeout(400); await S.shot('held-renamed'); if (await pg.$('#scan [data-s=undo][disabled]')) S.bad('a change could not be undone'); await pg.evaluate(() => { const F = window.fake; F.t0 = performance.now() - F.P.T * .55 * 1000; }); await pg.click('#scan [data-s=thaw]');
+    }
+    await S.film(1, [.8]); await pg.click('#scan .off'); await S.answer({ stop: 'tape' }); await settled(S); const r = await S.room(), it = r.items.find(i => i.name === 'Grandma chair'); S.say('kept: ' + JSON.stringify(it && [it.type, it.name, it.h])); if (h && (!it || it.h !== 41)) S.bad('a change made while filming was lost'); if (!r.photos) S.bad('no photos were kept'); if (!S.checked) S.bad('the photo check never opened');
+    await pg.waitForFunction(() => !window.making(), null, { timeout: 200000 }); S.say('log: ' + (await S.db()).log.filter(l => /model|built|photo/.test(l)).join(' | ')); if (!await pg.$('[data-do=photos]') && await pg.$('[data-do=back]')) await pg.click('[data-do=back]'); await pg.click('[data-do=photos]'); await pg.waitForSelector('.rvp canvas'); await pg.keyboard.press('Escape'); await pg.waitForTimeout(400); if (await pg.evaluate(() => document.querySelector('#scan').open)) S.bad('Escape did not close the photo check'); await S.end();
+  },
   async arch() {
     const S = await open('arch', { kind: 'arch', mode: 'walk', seed: +process.env.SEED || 13 }, { db: skipHeight }); await S.build(); await S.check(await scan(S, {})); await S.end();
   },
@@ -208,7 +227,7 @@ const SCEN = {
     // too little seen
     await pg.evaluate(() => { window.fake.t0 = 0; }); await pg.click('[data-do="on"]'); await S.film(.12, []); await pg.click('#scan .off'); const q = await S.next(); if (q) { await S.shot('short-ask'); await pg.click('#scan [data-a="done"]'); } await pg.waitForTimeout(800); await S.shot('too-short'); S.say('short: ' + await S.text('#view .note'));
     // show my room now, at the first question; then leave while layouts are being worked out
-    await pg.evaluate(() => { window.fake.t0 = 0; }); await pg.click('[data-do="on"]'); await S.film(1, []); await pg.click('#scan .off'); const q1 = await S.next(); if (q1) { S.say('first question ' + q1.ask.id); await pg.click('#scan [data-a="done"]'); }
+    await pg.evaluate(() => { window.fake.t0 = 0; }); await pg.click('[data-do="on"]'); await S.film(1, []); await pg.click('#scan .off'); const q1 = await S.next(); if (q1) { S.say('first question ' + q1.ask.id); await pg.click('#scan [data-a="done"]'); await pg.waitForTimeout(300); await S.next(); }
     await pg.waitForTimeout(400); await S.shot('show-now'); if (await pg.$('.busy')) { await S.shot('planning'); await pg.click('[data-do="back"]'); await pg.waitForTimeout(3000); await S.shot('planning-left'); if (await pg.$('.busy')) S.bad('Back during planning did not leave it'); }
     await S.check({}); await S.end();
   },
