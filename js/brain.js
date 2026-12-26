@@ -57,7 +57,7 @@ onmessage = ({ data: d }) => {
     if (d.type === 'see') { s.see(new Uint8ClampedArray(d.gray), d.w, d.h, d.pose); if (d.ask) { const j = s.take(); if (j) { j.at = d.at; jobs.set(++n, j); } postMessage({ type: 'job', id: j ? n : 0, kind: j ? j.kind : 'rest', ask: d.ask }); }
       if (d.n % 2 === 0 && s.fit.fit) { const q = s.here; if (q) postMessage({ type: 'here', at: dot(s.fit.place(q)) }); } }
     if (d.type === 'fix') { for (const o of d.list) { const k = fixes.findIndex(q => q.key === o.key); if (k >= 0) fixes[k] = o; else fixes.push(o); } }
-    if (d.type === 'tape') { s.fit.tapes = s.fit.tapes.filter(t => Math.abs(Math.sin(t.az - d.az)) > .7); s.fit.tapes.push({ az: d.az, inches: d.inches }); s.fit.solve(); }
+    if (d.type === 'tape') { s.fit.tapes = s.fit.tapes.filter(t => Math.abs(Math.sin(t.az - d.az)) > .7); if (d.inches) s.fit.tapes.push({ az: d.az, inches: d.inches }); s.fit.solve(); }
     if (d.type === 'pause') { const l = s.limit; s.resume(); s.limit = Math.max(l, s.limit); }
     // every measured view with its labels, for checking the room on the photos and for building the furniture from them
     if (d.type === 'views') { const f = s.fit.fit; postMessage({ type: 'done', views: s.fit.frames.filter(r => r.jid !== undefined && r.g && !r.noisy).map(r => ({ ...viewOf(f, r), gw: r.g.gw, gh: r.g.gh, cls: r.g.cls })) }); }

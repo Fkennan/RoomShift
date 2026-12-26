@@ -152,3 +152,5 @@ h1 .kind{display:block;font-size:.85rem;font-weight:600;color:var(--mute);letter
 .strip{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:3px 14px}.strip button{flex:none;width:52px;height:66px;border-radius:10px;overflow:hidden;opacity:.62;transition:opacity .2s}.strip img{width:100%;height:100%;object-fit:cover;display:block}.strip [aria-pressed=true]{opacity:1;box-shadow:0 0 0 3px var(--ink)}
 .rvb .row{margin:0}.lbot .btn:disabled{opacity:.4}
 .lv.held video{visibility:hidden}
+.lv .map{pointer-events:auto;cursor:pointer}.lv .map b{text-decoration:underline;text-underline-offset:3px}
+#sheet .row + .btn.wide{margin-top:12px}

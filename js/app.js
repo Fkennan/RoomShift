@@ -15,7 +15,7 @@ import { Shots, nameRoom as nameThings, stopNaming, answer, askBlock } from './n
 import { MODELS } from './recognise.js';
 import { ideas, FILTERS } from './ideas.js';
 import { editor, place, lensOf } from './editor.js';
-import { setLength, heightOf } from './fix.js';
+import { setLength, moveEdge, heightOf } from './fix.js';
 import { edgesOf } from './ring.js';
 import { lay, inches } from './marks.js';
 import { fixesOf, withFixes, pickPhotos, viewsFor } from './scanfix.js';
@@ -253,10 +253,12 @@ function clutterBlock(r, after) {
   return `<h2>Clutter on the floor</h2><p class="mute sm">${c.length} ${c.length > 1 ? 'piles' : 'pile'}, about ${sq(tot)} sq ft of floor. ${after ? 'These are not part of the layout: clear them first.' : 'Not furniture, so layouts leave them out. Tap one to change it if it is wrong.'}</p>
     <ul class="clist">${c.map((q, i) => `<li><button data-cl="${i}"><span>${esc(cap1(q.name || 'things'))}${q.user ? ' <small>(set by you)</small>' : ''}</span><small>${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in${q.h ? `, about ${Math.round(q.h)} in high` : ''}, ${sq(patchSq(q))} sq ft</small></button></li>`).join('')}</ul>`;
 }
-function clutterSheet(i) {
+function clutterSheet(i, key) {
   const r = room(), q = r.clutter[i]; if (!q) return;
-  open(`<form method="dialog"><h2>${esc(cap1(q.name || 'Clutter'))}</h2><p class="mute sm" style="margin-bottom:14px">${Math.round(q.x1 - q.x0)} × ${Math.round(q.y1 - q.y0)} in on the floor, about ${Math.round(patchSq(q) * 10) / 10} sq ft. ${q.user ? 'You marked it as things lying on the floor, not furniture.' : 'The scan took it for things lying on the floor, not for furniture.'}</p>
+  open(`<form method="dialog"><h2>${esc(cap1(q.name || 'Clutter'))}</h2><label class="fld"><span>Name</span><input class="in" name="name" maxlength="28" value="${esc(cap1(q.name || 'Clutter'))}"></label><div class="tri">${numIn('w', 'Width (in)', Math.round(q.x1 - q.x0))}${numIn('d', 'Depth (in)', Math.round(q.y1 - q.y0))}${numIn('h', 'Height (in)', q.h || 5)}</div><p class="mute sm" style="margin-bottom:14px">About ${Math.round(patchSq(q) * 10) / 10} sq ft. ${q.user ? 'You marked it as things lying on the floor, not furniture.' : 'The scan took it for things lying on the floor, not for furniture.'}</p>
     <button class="btn main wide" type="button" data-furn>This is furniture</button><button class="btn danger wide" type="button" data-del>Not there. Remove it</button><button class="btn wide" value="ok">Done</button></form>`);
+  const f = $('form', sheet), old = [f.w.value, f.d.value, f.h.value, f.name.value]; if (key && f.elements[key]) setTimeout(() => { f.elements[key].focus(); f.elements[key].select?.(); }, 60);
+  f.onsubmit = () => { const cx = (q.x0 + q.x1) / 2, cy = (q.y0 + q.y1) / 2, w = num(f.w.value, 2, r.W, q.x1 - q.x0) / 2, d = num(f.d.value, 2, r.L, q.y1 - q.y0) / 2; if (f.name.value.trim() && f.name.value !== old[3]) q.name = f.name.value.trim(); if (f.w.value !== old[0]) { q.x0 = Math.max(0, cx - w); q.x1 = Math.min(r.W, cx + w); } if (f.d.value !== old[1]) { q.y0 = Math.max(0, cy - d); q.y1 = Math.min(r.L, cy + d); } if (f.h.value !== old[2]) q.h = num(f.h.value, 1, 60, q.h || 5); if (q.cells && (f.w.value !== old[0] || f.d.value !== old[1])) delete q.cells; floorTally(r); save(); render(); };
   $('[data-furn]', sheet).onclick = () => { sheet.close(); undoable('Moved to the furniture', r => { const it = furnitureOf(r.clutter[i]); r.clutter.splice(i, 1); r.items.push(it); keepIn(r, it); floorTally(r); }); };
   $('[data-del]', sheet).onclick = () => { sheet.close(); undoable('Clutter removed', r => { r.clutter.splice(i, 1); floorTally(r); }); };
 }
@@ -271,11 +273,19 @@ function openingSheet(k, i) {
 }
 // A corner taken out of the room. Its size is measured from the corner it sits in.
 // One wall: its length and how high the ceiling is.
-function wallSheet(i) {
+function wallSheet(i, key) {
   const r = room(), e = edgesOf(r)[i]; if (!e) return;
   open(`<form method="dialog"><h2>Wall ${i + 1}</h2><p class="mute sm" style="margin-bottom:14px">Measure it with a tape if you can. The rest of the room follows.</p>${ftIn('w', 'Length', e.len)}${ftIn('h', 'Ceiling height', heightOf(r))}<button class="btn main wide" value="ok">Save</button></form>`);
-  const f = $('form', sheet); f.onsubmit = () => { const n = same(readFt(f, 'w', e.len), e.len), h = readFt(f, 'h', heightOf(r)); if (h !== heightOf(r)) r.H = h; if (Math.abs(n - e.len) > .05) { const whole = !r.poly && Math.abs(e.len - (Math.abs(e.n[1]) > .5 ? r.W : r.L)) < 1; setLength(r, i, n); if (whole && draft && sc?.live) sc.brain.postMessage({ type: 'tape', az: sc.live.th + (Math.abs(e.n[1]) > .5 ? Math.PI / 2 : 0), inches: n }); } save(); render(); };
+  const f = $('form', sheet); { const x = f.elements[key === 'h' ? 'hf' : 'wf']; setTimeout(() => { x?.focus(); x?.select?.(); }, 60); } f.onsubmit = () => { const n = same(readFt(f, 'w', e.len), e.len), h = readFt(f, 'h', heightOf(r)); if (h !== heightOf(r)) r.H = h; if (Math.abs(n - e.len) > .05) { const whole = !r.poly && Math.abs(e.len - (Math.abs(e.n[1]) > .5 ? r.W : r.L)) < 1; setLength(r, i, n); if (draft) (r.typed ||= []).push({ i, n, side: whole ? (Math.abs(e.n[1]) > .5 ? 'W' : 'L') : null }); } save(); render(); };
 }
+// The whole room's size, from the little map while filming.
+function roomSheet() {
+  const r = room(); open(`<form method="dialog"><h2>Room size</h2><p class="mute sm" style="margin-bottom:14px">Type what your tape says. The scan uses it to measure everything else.</p>${ftIn('w', 'Walls 1 and 3', r.W)}${ftIn('l', 'Walls 2 and 4', r.L)}${ftIn('h', 'Ceiling height', heightOf(r))}<button class="btn main wide" value="ok">Save</button></form>`);
+  const f = $('form', sheet); f.onsubmit = () => { const W = same(readFt(f, 'w', r.W), r.W), L = same(readFt(f, 'l', r.L), r.L), h = readFt(f, 'h', heightOf(r)); if (h !== heightOf(r)) r.H = h;
+    for (const [side, v, was, k] of [['W', W, r.W, 0], ['L', L, r.L, 1]]) { if (Math.abs(v - was) < .05) continue; const at = () => edgesOf(r).findIndex(e => k ? e.n[1] < -.9 && Math.abs(e.a[1] - r.L) < 1 : e.n[0] < -.9 && Math.abs(e.a[0] - r.W) < 1), i = at(); if (i < 0) continue; moveEdge(r, i, v - was); const j = edgesOf(r).findIndex(e => Math.abs(e.len - v) < .6 && Math.abs(e.n[k ? 0 : 1]) > .9); (r.typed ||= []).push({ i: j, n: v, side }); } save(); render(); };
+}
+// Lengths typed while filming go to the scanner as if measured with the guided tape; taking them back removes them.
+function tapes(me, before, after) { for (const side of ['W', 'L']) { const of = r => (r.typed || []).filter(t => t.side === side).at(-1)?.n, a = of(before), b = of(after); if (a !== b) me.brain.postMessage({ type: 'tape', az: me.frozen.th + (side === 'W' ? Math.PI / 2 : 0), inches: b || null }); } }
 function cutSheet(i) {
   const r = room(), c = r.cuts[i], right = c.x1 >= r.W - 1, low = c.y1 >= r.L - 1;
   open(`<form method="dialog"><h2>Cut-out corner</h2><p class="mute sm" style="margin-bottom:14px">For L-shaped rooms, alcoves and closets: the part of the box that is not floor.</p><div class="two">${numIn('w', 'Along walls 1 and 3 (in)', c.x1 - c.x0)}${numIn('h', 'Along walls 2 and 4 (in)', c.y1 - c.y0)}</div><button class="btn main wide" value="ok">Done</button><button class="btn danger wide" type="button" data-del>Delete cut-out</button></form>`, () => { save(); render(); });
@@ -417,7 +427,7 @@ function cameraOn() {
 }
 async function goLive(motion) {
   const me = sc = { pose: null, log: [], speed: 0, st: { tracks: [], around: 0, dark: 0, sd: 1 }, n: 0, held: null, born: Date.now(), shots: new Shots(), pics: [0, 1].map(() => document.createElement('canvas')) };
-  scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" hidden aria-hidden="true"></div></div><div class="lbot"></div></div>`;
+  scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" role="button" tabindex="0" aria-label="Room size. Tap to change it" data-s="size" hidden></div></div><div class="lbot"></div></div>`;
   if (!scanner.open) scanner.showModal(); paint(); liveEditor(me);
   me.brain = new Worker(new URL('./brain.js', import.meta.url), { type: 'module' }); me.brain.onmessage = e => onBrain(me, e.data); me.brain.onerror = e => { log('scan maths did not start: ' + e.message); if (sc === me) { me.broke = true; paint(); } };
   me.brain.postMessage({ type: 'start', lens: db.lens, height: phonePrior() }); cam.f = db.lens || .76;
@@ -490,18 +500,19 @@ const turnBy = (th, v) => { const s = Math.sin(th), c = Math.cos(th); return [v[
 const seenBy = (r, sides) => (e, i) => { const E = edgesOf(r), n = E.length, of = e => (Math.abs(e.n[1]) > .5 ? (e.n[1] > 0 ? 0 : 2) : e.n[0] > 0 ? 3 : 1), box = e => { const k = of(e); return [e.a[1], r.W - e.a[0], r.L - e.a[1], e.a[0]][k] < 1; }, on = e => !box(e) || !!sides[of(e)]; if (!on(e)) return null; if (!box(e)) return [0, 1]; const [lo, hi] = sides[of(e)], x = Math.abs(e.n[1]) > .5, a = x ? e.a[0] : e.a[1], b = x ? e.b[0] : e.b[1], t = [(lo - a) / (b - a), (hi - a) / (b - a)].sort((p, q) => p - q).map(v => Math.max(0, Math.min(1, v))); if (on(E[(i + n - 1) % n]) || t[0] * e.len < 10) t[0] = 0; if (on(E[(i + 1) % n]) || (1 - t[1]) * e.len < 10) t[1] = 1; return t[1] - t[0] > .04 ? t : null; };
 function liveEditor(me) {
   const c = $('.ov', scanner); me.ed?.end(); me.ed = editor(c, { stick,
-    get: () => { const b = c.parentNode, w = b.clientWidth, h = b.clientHeight, foot = $('.lbot', scanner)?.offsetHeight || 0, bottom = h - foot - 4, top = ($('.hint', scanner)?.getBoundingClientRect().bottom || 0) + 6; if (me.frozen) { const z = me.frozen, room_ = h - foot; return { room: draft, view: z.view, pic: z.pic, w, h, box: place(z.view.W, z.view.H, w, room_, 1.35), edit: true, top, bottom }; }
-      const v = $('video', scanner); if (!me.live || !me.pose || !me.at || !v?.videoWidth) return null; const m = fitCover(v), [W, H] = dims(v), L = me.live; return { room: me.shown, w, h, box: m, top, bottom, seen: seenBy(me.shown, L.sides), view: { x: me.at.x, y: me.at.y, z: L.camH, fwd: turnBy(L.th, me.pose.fwd), right: turnBy(L.th, me.pose.right), up: turnBy(L.th, me.pose.up), f: cam.f, W, H } }; },
-    wake: h => { if (h && me.live && !me.done && me.pics[1].width) freeze(me); }, change: before => changed(me, before), open: w => touch(me, w) });
+    get: () => { const b = c.parentNode, w = b.clientWidth, h = b.clientHeight, foot = $('.lbot', scanner)?.offsetHeight || 0, bottom = h - foot - 4, top = ($('.hint', scanner)?.getBoundingClientRect().bottom || 0) + 6, mp = $('.map', scanner), mr = mp && !mp.hidden && mp.getBoundingClientRect(), keep = mr ? [[mr.left - 6, 0, w, mr.bottom + 6]] : null; /* labels stay clear of the little map */ if (me.frozen) { const z = me.frozen, room_ = h - foot; return { room: draft, view: z.view, pic: z.pic, w, h, box: place(z.view.W, z.view.H, w, room_, 1.35), edit: true, top, bottom, keep }; }
+      const v = $('video', scanner); if (!me.live || !me.pose || !me.at || !v?.videoWidth) return null; const m = fitCover(v), [W, H] = dims(v), L = me.live; return { room: me.shown, w, h, box: m, top, bottom, keep, seen: seenBy(me.shown, L.sides), view: { x: me.at.x, y: me.at.y, z: L.camH, fwd: turnBy(L.th, me.pose.fwd), right: turnBy(L.th, me.pose.right), up: turnBy(L.th, me.pose.up), f: cam.f, W, H } }; },
+    wake: h => { if (!h || !me.live || me.done || !me.pics[1].width) return; freeze(me); const w = h.kind === 'ceiling' ? { wall: h.wall, key: 'h' } : h.kind === 'length' ? { wall: h.wall } : h.kind === 'name' || h.pile !== undefined ? { id: h.id, pile: h.pile, key: h.key || 'name' } : null; if (w) touch(me, w, changed, true); }, change: before => changed(me, before), open: w => touch(me, w) });
 }
 // A tap on a wall or a piece holds the picture still, so it can be corrected without keeping the phone up.
 function freeze(me) { me.frozen = { view: me.live.view, th: me.live.th, camH: me.live.camH, pic: me.pics[1], past: [] }; me.held = null; draft = JSON.parse(JSON.stringify(me.shown)); draft.name = 'Room'; $('.lv', scanner).classList.add('held'); paint(); me.ed.draw(); }
 function thaw(me) { me.shown = draft || me.shown; me.frozen = null; draft = null; me.ed.sel = null; $('.lv', scanner)?.classList.remove('held'); me.log = []; if (eye) eye.busy = false; me.brain.postMessage({ type: 'pause' }); paint(); }
-function changed(me, before) { const z = me.frozen; if (!z || !draft) return; z.past.push(before); me.brain.postMessage({ type: 'fix', list: fixesOf(before, draft, z) }); paint(); }
+function changed(me, before) { const z = me.frozen; if (!z || !draft) return; z.past.push(before); tapes(me, before, draft); me.brain.postMessage({ type: 'fix', list: fixesOf(before, draft, z) }); paint(); }
 // a tap on a name or a size: the same sheets as everywhere else in the app
-function touch(me, w, done = changed) {
-  const before = JSON.parse(JSON.stringify(room())); if (w.wall !== undefined) wallSheet(w.wall); else if (w.pile !== undefined) clutterSheet(w.pile); else itemSheet(w.id, w.key);
-  sheet.addEventListener('close', () => setTimeout(() => { if (room() && JSON.stringify(before) !== JSON.stringify(room())) done(me, before); me.ed?.draw(); }, 0), { once: true });
+// quick: opened with one tap while filming, so filming goes on by itself afterwards (unless something was removed: then Undo stays within reach)
+function touch(me, w, done = changed, quick = false) {
+  const before = JSON.parse(JSON.stringify(room())), n = r => r.items.length + '/' + (r.clutter || []).length; if (w.size) roomSheet(); else if (w.wall !== undefined) wallSheet(w.wall, w.key); else if (w.pile !== undefined) clutterSheet(w.pile, w.key); else if (room().items.some(i => i.id === w.id)) itemSheet(w.id, w.key); if (!sheet.open) { if (quick) thaw(me); return; }
+  sheet.addEventListener('close', () => setTimeout(() => { if (room() && JSON.stringify(before) !== JSON.stringify(room())) done(me, before); if (quick && me.frozen && draft && n(before) === n(draft)) thaw(me); me.ed?.draw(); }, 0), { once: true });
 }
 function drawMap() { const m = $('.map', scanner), r = sc.shown; if (!m || !r || sc.mapped === r) return; sc.mapped = r; m.hidden = false; m.innerHTML = draw(r, r.items, { px: 118 }).replace('</svg>', `<g class="me"><path d="M0 0L-34 -62H34Z"/><circle r="6"/></g></svg>`) + `<b>${feet(r.W)} × ${feet(r.L)}</b>`; cone(); }
 function cone() { const g = $('.map .me', scanner), p = sc.at; if (g && sc.pose && p && sc.live) g.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${(heading(sc.pose) - sc.live.th) * 57.2958})`); }
@@ -513,7 +524,7 @@ function hint() {
   else if (sc.st.ask && (full || sc.st.ask.id === 'light')) s = sc.st.ask.text;
   else if (full && sc.st.sd > .033 && performance.now() - sc.fullAt < 9000) s = 'Almost done. Tilt up until you see the ceiling.'; // a ceiling or door top pins down the scale
   else if (full) s = 'Whole room seen. Turn the camera off.';
-  else if (sc.live && !sc.told && sc.speed < 12 && sc.st.around > .3) s = 'Something wrong? Tap it to fix it.';
+  else if (sc.live && !sc.told && sc.speed < 12 && sc.st.around > .3) s = 'Tap any name or size to change it.';
   else if (sc.speed > 38) s = 'Slow down a little.';
   else if (sc.st.ask) s = sc.st.ask.text;
   else if (sc.st.dark > 1 && sc.pose?.fwd[2] > -.55) s = 'Tilt the phone further down until some floor shows.';
@@ -664,7 +675,7 @@ function askCheck({ ask: a, doubt }) {
 // The camera comes back on and the same scan carries on.
 async function moreViews(req) {
   const me = sc; Object.assign(me, { done: false, req, held: null, log: [], pose: null, speed: 0 }); me.st = { ...me.st, ask: null };
-  scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" hidden aria-hidden="true"></div></div><div class="lbot"></div></div>`;
+  scanner.innerHTML = `<div class="lv"><video playsinline muted autoplay></video><canvas class="ov" aria-hidden="true"></canvas><div class="ltop"><p class="hint" role="status"></p><div class="map" role="button" tabindex="0" aria-label="Room size. Tap to change it" data-s="size" hidden></div></div><div class="lbot"></div></div>`;
   me.brain.postMessage({ type: 'resume' }); paint(); liveEditor(me); await camera(); if (sc !== me || me.done) return;
   try { me.lock = await navigator.wakeLock?.request('screen'); } catch { /* the screen may dim */ }
   if (sc !== me || me.done) { me.lock?.release(); return; }
@@ -673,7 +684,7 @@ async function moreViews(req) {
 // leaving the second round keeps the room that was already measured
 const quit = () => sc.checking ? sc.checking() : sc.frozen ? thaw(sc) : sc.good ? cameraOff() : closeScan();
 scanner.addEventListener('cancel', e => { e.preventDefault(); if (sc && (!sc.done || sc.checking)) quit(); });
-scanner.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || !sc) return; ({ thaw: () => { sc.told = 1; thaw(sc); }, undo: () => { const z = sc.frozen, b = z?.past.pop(); if (!b) return; const now = JSON.parse(JSON.stringify(draft)); putBack(draft, b); sc.brain.postMessage({ type: 'fix', list: fixesOf(now, draft, z) }); paint(); sc.ed.draw(); }, off: () => eye.state === 'ok' ? cameraOff() : quit(), close: quit, cam: camera, reload: () => { startEye(); eye.on = onSeen; paint(); } })[b.dataset.s]?.(); });
+scanner.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || !sc) return; ({ size: () => { const me = sc; if (!me.live || me.done) return; const quick = !me.frozen; if (quick) { if (!me.pics[1].width) return; freeze(me); } touch(me, { size: 1 }, changed, quick); }, thaw: () => { sc.told = 1; thaw(sc); }, undo: () => { const z = sc.frozen, b = z?.past.pop(); if (!b) return; const now = JSON.parse(JSON.stringify(draft)); putBack(draft, b); tapes(sc, now, draft); sc.brain.postMessage({ type: 'fix', list: fixesOf(now, draft, z) }); paint(); sc.ed.draw(); }, off: () => eye.state === 'ok' ? cameraOff() : quit(), close: quit, cam: camera, reload: () => { startEye(); eye.on = onSeen; paint(); } })[b.dataset.s]?.(); });
 addEventListener('pagehide', () => { mark(false); try { localStorage.removeItem(FRONT); } catch { /* fine */ } }); // closed on purpose, not a crash
 document.addEventListener('visibilitychange', () => { if (sc && !sc.done) mark(document.hidden ? false : 'scanning'); if (!document.hidden && sc && !sc.done) { if (sc.stream?.getTracks().some(t => t.readyState === 'ended')) camera(); else $('video', scanner)?.play?.().catch(() => {}); } });
 

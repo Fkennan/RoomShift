@@ -175,6 +175,7 @@ const SCEN = {
     const S = await open('main', { kind: 'bench', room: 'bedroom', mode: 'walk', seed: 1 }); await S.shot('home'); await S.shot('home-full', true); await S.layout('home');
     const sim = await S.build(), h = Math.round(sim.camH / .84), typed = await scan(S, { height: `${Math.floor(h / 12)} ft ${h % 12} in`, typo: true }); await S.check(typed);
     const pg = S.pg;
+    await pg.waitForFunction(() => !window.making() && document.querySelector('#view [data-names]'), null, { timeout: 60000 }).catch(() => {}); // it comes once the furniture is built
     if (await pg.$('#view [data-names]')) { await S.shot('naming-offer'); await pg.click('#view [data-names="yes"]'); await pg.waitForTimeout(2500); } else S.bad('the download was not offered first');
     // naming questions, one at a time
     for (let i = 0; i < 6; i++) { if (!await pg.$('#view .note h3')) break; await pg.evaluate(() => document.querySelector('#view .note h3').scrollIntoView()); await S.shot('naming'); S.say('naming: ' + (await S.text('#view .note:has(h3)')).replace(/\n+/g, ' / '));
@@ -195,12 +196,21 @@ const SCEN = {
   async fix() {
     const S = await open('fix', { kind: 'bench', room: 'living', mode: 'walk', seed: 3 }, { db: skipHeight }), pg = S.pg, mid = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; await S.build(); await pg.click('[data-do="on"]');
     const spots = () => pg.evaluate(() => window.hotspots?.() || []), wait = async (test, what) => { for (let i = 0; i < 150; i++) { const h = (await spots()).find(test); if (h) return h; await pg.waitForTimeout(150); } S.bad('never saw ' + what); return null; };
-    await S.film(.55, []); const h = await wait(h => h.kind === 'name' && h.pile === undefined, 'a named piece while filming'); if (h) {
-      await S.shot('live'); await pg.mouse.click(...mid(h.box)); await pg.waitForSelector('#scan [data-s=thaw]'); await S.shot('held'); if (await pg.evaluate(() => JSON.parse(localStorage.getItem('roomshift.v1')).rooms.length)) S.bad('holding the picture saved a room');
-      const n = await wait(q => q.kind === 'name' && q.id === h.id, 'its name on the held picture'); for (let i = 0; i < 3 && !await pg.$('#sheet[open]'); i++) { const m = (await spots()).find(q => q.kind === 'name' && q.id === n.id); await pg.mouse.click(...mid(m.box)); await pg.waitForTimeout(250); }
-      await pg.fill('#sheet [name=name]', 'Grandma chair'); await pg.fill('#sheet [name=h]', '41'); await S.shot('held-sheet'); await pg.click('#sheet .main'); await pg.waitForTimeout(400); await S.shot('held-renamed'); if (await pg.$('#scan [data-s=undo][disabled]')) S.bad('a change could not be undone'); await pg.evaluate(() => { const F = window.fake; F.t0 = performance.now() - F.P.T * .55 * 1000; }); await pg.click('#scan [data-s=thaw]');
-    }
-    await S.film(1, [.8]); await pg.click('#scan .off'); await S.answer({ stop: 'tape' }); await settled(S); const r = await S.room(), it = r.items.find(i => i.name === 'Grandma chair'); S.say('kept: ' + JSON.stringify(it && [it.type, it.name, it.h])); if (h && (!it || it.h !== 41)) S.bad('a change made while filming was lost'); if (!r.photos) S.bad('no photos were kept'); if (!S.checked) S.bad('the photo check never opened');
+    await S.film(.5, []);
+    // every kind of label, one tap each, straight from the moving picture; filming must go on by itself after each
+    const tap = async (test, what, name, fill) => {
+      const h = await wait(test, what); if (!h) return null; const p = h.key ? [h.box[0] + (h.box[2] - h.box[0]) * h.key, h.box[1] + (h.box[3] - h.box[1]) * .75] : h.two ? [mid(h.box)[0], h.box[1] + 10] : mid(h.box); await pg.mouse.click(...p); await pg.waitForTimeout(200);
+      if (!await pg.$('#sheet[open]')) { S.bad(`one tap on ${what} did not open it`); await S.shot('missed'); if (await pg.$('#scan [data-s=thaw]')) await pg.click('#scan [data-s=thaw]'); return null; } await S.shot('tap-' + name); for (const [k, v] of Object.entries(fill)) await pg.fill(`#sheet [name=${k}]`, v); await pg.click('#sheet .main'); await pg.waitForTimeout(350);
+      if (await pg.$('#scan [data-s=thaw]')) S.bad('filming did not go on after ' + what); await S.shot('after-' + name); return h; };
+    const nm = h => h.kind === 'name' && h.pile === undefined && h.two; let h = await tap(nm, 'a name', 'name', { name: 'Grandma chair' });
+    await tap(q => nm(q) && q.id === h?.id && (q.key = .85), 'a size', 'size', { h: '41' });
+    await tap(q => q.kind === 'ceiling', 'the ceiling height', 'ceiling', { hf: '9', hi: '1' });
+    await tap(q => q.kind === 'length', 'a wall length', 'wall', { wi: '7' });
+    await pg.click('#scan .map'); await pg.waitForTimeout(200); await S.shot('tap-room'); await pg.fill('#sheet [name=wf]', '17'); await pg.fill('#sheet [name=wi]', '1'); await pg.fill('#sheet [name=lf]', '14'); await pg.fill('#sheet [name=li]', '2'); await pg.click('#sheet .main'); await pg.waitForTimeout(500);
+    const g = await wait(q => q.kind === 'item' || q.kind === 'wall', 'a film to hold'); const f = g.P.reduce((s, p) => [s[0] + p[0] / g.P.length, s[1] + p[1] / g.P.length], [0, 0]); await pg.mouse.click(Math.max(30, Math.min(360, f[0])), Math.max(200, Math.min(560, f[1]))); await pg.waitForTimeout(400); await S.shot('held'); if (await pg.$('#sheet[open]')) await pg.click('#sheet .main'); await pg.waitForTimeout(500); if (await pg.$('#scan [data-s=thaw]')) await pg.click('#scan [data-s=thaw]');
+    if (await pg.evaluate(() => JSON.parse(localStorage.getItem('roomshift.v1')).rooms.length)) S.bad('a change while filming saved a room');
+    await pg.evaluate(() => { const F = window.fake; F.t0 = performance.now() - F.P.T * .5 * 1000; });
+    await S.film(1, [.8]); await pg.click('#scan .off'); await S.answer({ stop: 'tape' }); await settled(S); const r = await S.room(), it = r.items.find(i => i.name === 'Grandma chair'); S.say('kept: ' + JSON.stringify(it && [it.type, it.name, it.h])); if (h && (!it || it.h !== 41)) S.bad('a change made while filming was lost'); S.say(`typed 205 x 170, ceiling 109: ${r.W} x ${r.L}, ${r.H}`); if (r.W !== 205 || r.L !== 170) S.bad('a typed room size was not exact in the end'); if (r.H !== 109) S.bad('a typed ceiling height was lost'); if (!r.photos) S.bad('no photos were kept'); if (!S.checked) S.bad('the photo check never opened');
     await pg.waitForFunction(() => !window.making(), null, { timeout: 200000 }); S.say('log: ' + (await S.db()).log.filter(l => /model|built|photo/.test(l)).join(' | ')); if (!await pg.$('[data-do=photos]') && await pg.$('[data-do=back]')) await pg.click('[data-do=back]'); await pg.click('[data-do=photos]'); await pg.waitForSelector('.rvp canvas'); await pg.keyboard.press('Escape'); await pg.waitForTimeout(400); if (await pg.evaluate(() => document.querySelector('#scan').open)) S.bad('Escape did not close the photo check'); await S.end();
   },
   async arch() {
